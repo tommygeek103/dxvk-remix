@@ -1,15 +1,15 @@
 diff --git a/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang b/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang
-index 6e02025..832a432 100644
+index 6e02025..5c9133b 100644
 --- a/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang
 +++ b/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang
 @@ -147,6 +147,32 @@ float3 upsampleTent(Texture2D<float4> source, float2 uv, float2 texel) {
    return r * (1.0f / 16.0f);
  }
  
-+// The value that the tone curve gives on an SDR display, from the one it gave on an HDR display. The threshold and the
-+// strength of the glow are made for SDR values, and the HDR curve is brighter from its anchor up (0.25, rtx-remix/
-+// colorgrade/FO4.conf), not only above white. The runtime sends the display's peak in the last push constant
-+// (displayPeak): 1 in SDR, 0 from runtimes without it. The value then stays as it is, up to white.
++// The value that the tone curve gives on an SDR display, from the one it gave on an HDR display. The glow and the colour
++// tables are made for SDR values, and the HDR curve is brighter from its anchor up (0.25, rtx-remix/colorgrade/
++// FO4.conf), not only above white. The runtime sends the display's peak in the last push constant (displayPeak):
++// 1 in SDR, 0 from runtimes without it. The value then stays as it is, up to white.
 +// The curve runs per channel in the tone mapper's default basis (rtx.tonemap.primaries = 0).
 +static const float3x3 kCurveBasis = float3x3(
 +  0.726346493f, 0.166654825f, 0.106998682f,
@@ -44,3 +44,38 @@ index 6e02025..832a432 100644
        const float lum = dot(tap, float3(0.2126f, 0.7152f, 0.0722f));
        float c = clamp(lum - threshold + knee, 0.0f, 2.0f * knee);
        c = max(c * c / (4.0f * knee), lum - threshold) / max(lum, 1e-4f);
+@@ -396,6 +422,16 @@ void main(uint2 pixel : SV_DispatchThreadID) {
+     color = lerp(color, sampleColor(lookup + float2(doubleVision * 0.03f, 0.0f)), 0.5f * min(doubleVision * 4.0f, 1.0f));
+   }
+ 
++  // HDR display: the steps below are made for the SDR picture. The glow is screen-blended towards white and the colour
++  // tables flatten out there, which would squeeze sunlit surfaces together just below white. So they run on the SDR
++  // picture, and the light that the HDR curve keeps above it goes back on top at the end.
++  float3 highlights = 0.0f;
++  if (asfloat(cb.padding) > 1.0f) {
++    const float3 full = max(color, 0.0f);
++    color = sdrValue(full);
++    highlights = full - color;
++  }
++
+   // Bloom and lens streak, before the colour adjustments, as the game's HDR pass does. This pass sees the
+   // tonemapped display image, so the light is screen-blended: a pixel near white keeps its detail instead of
+   // being pushed past 1 and clipped, and the glow shows where the image is darker.
+@@ -414,6 +450,7 @@ void main(uint2 pixel : SV_DispatchThreadID) {
+   // Brightness is a light multiplier and stays linear (x2.4 at a Fat Man's
+   // peak; on gamma values that would be about x7 in light).
+   const float3 cinematic = remixFxParam3(kCinematic);
++  const float3 lit = color;
+   color *= cinematic.y;
+   color = pow(max(color, 0.0f), 1.0f / 2.2f);
+ 
+@@ -435,5 +472,9 @@ void main(uint2 pixel : SV_DispatchThreadID) {
+     color = applyTables(color, slots, tableStrength);
+   }
+ 
++  // The highlights follow what the steps above did to the pixel, channel by channel: a tint or a table colours them, a
++  // fade to black takes them away, and a fade to a colour covers them.
++  color += highlights * clamp(color / max(lit, 1e-4f), 0.0f, max(cinematic.y, 1.0f)) * (1.0f - saturate(fade.a));
++
+   OutputColor[pixel] = float4(lerp(source.rgb, color, strength), source.a);
+ }
