@@ -1,0 +1,14 @@
+diff --git a/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang b/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang
+index 6e02025..13c7787 100644
+--- a/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang
++++ b/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang
+@@ -164,7 +164,8 @@ void prefilterMain(uint2 pixel : SV_DispatchThreadID) {
+   float3 sum = 0.0f;
+   for (int y = 0; y < 2; ++y) {
+     for (int x = 0; x < 2; ++x) {
+-      const float3 tap = max(InputColor.SampleLevel(uv + (float2(float(x), float(y)) - 0.5f) * cb.invImageSize, 0.0f).rgb, 0.0f);
++      // An HDR display's image goes above white. The glow is made for display values, so it sees white there.
++      const float3 tap = min(max(InputColor.SampleLevel(uv + (float2(float(x), float(y)) - 0.5f) * cb.invImageSize, 0.0f).rgb, 0.0f), 1.0f);
+       const float lum = dot(tap, float3(0.2126f, 0.7152f, 0.0722f));
+       float c = clamp(lum - threshold + knee, 0.0f, 2.0f * knee);
+       c = max(c * c / (4.0f * knee), lum - threshold) / max(lum, 1e-4f);

@@ -9,16 +9,25 @@ on:
         description: 'Build ID printed in the log'
         required: true
         default: 'fo4-test'
+      target:
+        description: 'What to build'
+        type: choice
+        required: true
+        default: runtime
+        options:
+        - runtime
+        - mod-shader
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.ref }}-${{ inputs.target }}
   cancel-in-progress: false
 
 jobs:
   build-windows:
+    if: ${{ inputs.target == 'runtime' }}
     runs-on: windows-2022
     timeout-minutes: 355
     env:
@@ -116,4 +125,91 @@ jobs:
           _Comp64Release\meson-logs\meson-log.txt
           update-deps.log
         if-no-files-found: ignore
+        retention-days: 1
+
+  # Compiles the image space effect of the Fallout 4 RTX mod (GPL-3.0, github.com/Kim2091/Fallout-4-RTX) with the
+  # limit for the bloom and flare input that HDR output needs. First without the patch, to show that the result
+  # is the module that the mod ships.
+  mod-shader:
+    if: ${{ inputs.target == 'mod-shader' }}
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      MOD_TAG: alpha-1.4.0
+
+    steps:
+    - name: Keep line endings
+      run: git config --global core.autocrlf false
+
+    - name: Checkout code
+      uses: actions/checkout@v6
+      with:
+        path: runtime
+        persist-credentials: false
+
+    - name: Checkout the mod
+      uses: actions/checkout@v6
+      with:
+        repository: Kim2091/Fallout-4-RTX
+        ref: ${{ env.MOD_TAG }}
+        path: mod
+        persist-credentials: false
+
+    - name: Fetch slangc
+      shell: pwsh
+      run: |
+        $all = [xml](Get-Content runtime\packman-external.xml -Raw)
+        foreach ($node in @($all.project.dependency)) { if ($node.name -ne 'slang') { [void]$all.project.RemoveChild($node) } }
+        $all.Save("$PWD\runtime\packman-slang.xml")
+        & cmd /c "runtime\scripts-common\update-deps.cmd runtime\packman-slang.xml slang-deps.log"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        (Get-ChildItem runtime\external\slang -Recurse -Filter slangc.exe).FullName
+
+    - name: Compile
+      shell: pwsh
+      run: |
+        $slangc = (Get-ChildItem runtime\external\slang -Recurse -Filter slangc.exe | Select-Object -First 1).FullName
+        $dir = "$PWD\mod\rtx-remix\remix-shaders"
+        $src = "$dir\fo4_imagespace.remixfx.slang"
+
+        # The arguments of rtx_external_effects.cpp, compileEffect.
+        function Build([string]$out) {
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $text = Get-Content $src
+          $textures = @($text | ForEach-Object { if ($_ -match '^//! remixfx texture\.(\w+)[ .=]') { $Matches[1] } } | Select-Object -Unique)
+          $entries = @($text | ForEach-Object { if ($_ -match '^//! remixfx pass\.\w+ *= *entry (\w+)') { $Matches[1] } })
+          $defines = for ($i = 0; $i -lt $textures.Count; $i++) { "-DREMIXFX_TEX_$($textures[$i])=$i" }
+          foreach ($entry in $entries) {
+            & $slangc -entry $entry -target spirv -zero-initialize -emit-spirv-directly -matrix-layout-column-major -fvk-use-scalar-layout -D__SLANG__ @defines -I $dir -o "$out\fo4_imagespace.remixfx.$entry.spv" $src
+            if ($LASTEXITCODE) { throw "slangc failed for $entry" }
+          }
+        }
+        function Compare-Modules([string]$name, [string]$left, [string]$right) {
+          foreach ($file in Get-ChildItem $left -Filter 'fo4_imagespace.remixfx.*.spv') {
+            $same = (Get-FileHash $file.FullName).Hash -eq (Get-FileHash (Join-Path $right $file.Name)).Hash
+            "{0}: {1} {2}" -f $name, $file.Name, $(if ($same) { 'identical' } else { 'DIFFERENT' })
+          }
+        }
+
+        Build "$PWD\original"
+        Compare-Modules 'original against shipped' "$PWD\original" $dir
+
+        git -C mod apply --check ..\runtime\.github\fallout4-rtx\fo4_imagespace-hdr.patch
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        git -C mod apply ..\runtime\.github\fallout4-rtx\fo4_imagespace-hdr.patch
+        git -C mod diff --stat
+        Build "$PWD\patched"
+        Compare-Modules 'patched against original' "$PWD\patched" "$PWD\original"
+
+        New-Item -ItemType Directory out | Out-Null
+        Copy-Item "$PWD\patched\*.spv", $src, mod\LICENSE, mod\LICENSE-EXCEPTION.md out
+        "Modified Fallout 4 RTX $env:MOD_TAG effect, built from $env:GITHUB_REPOSITORY@$env:GITHUB_SHA. Not for redistribution." | Set-Content out\BUILD.txt
+        Get-ChildItem out -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $(Split-Path -Leaf $_.Path)" } | Tee-Object out\SHA256.txt
+
+    - name: Upload
+      uses: actions/upload-artifact@v7
+      with:
+        name: mod-shader-${{ github.run_number }}
+        path: out\*
+        if-no-files-found: error
         retention-days: 1
