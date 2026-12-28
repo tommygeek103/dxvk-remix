@@ -117,7 +117,9 @@ namespace dxvk {
     
     // NV-DXVK start: Explicit API host frame ownership
     void RenderRemix(const Rc<DxvkImage>& image, bool render);
-    bool FinishRemixFrame(const Rc<DxvkImage>& image, uint64_t& frameId);
+    // Ends the Remix frame whose output is the image. hdrOutput: the image is presented as HDR10, for the screenshot.
+    // rendered: whether Remix drew the frame, which is false for the game's own picture (main menu, loading screens).
+    bool FinishRemixFrame(const Rc<DxvkImage>& image, bool hdrOutput, uint64_t& frameId, bool& rendered);
     void DisableRemixHost() { m_remixTarget = nullptr; }
     // The Remix frame the game thread is building now. It is also the
     // Reflex frame id: injectRTX, endFrame and the present of this frame all carry it.
@@ -127,6 +129,7 @@ namespace dxvk {
   private:
     // NV-DXVK start: Only the submitted output swapchain advances Remix
     Rc<DxvkImage> m_remixTarget;
+    bool m_remixRendered = false;
     uint64_t m_remixFrameId = 0;
     // Used by rtx.reflexD3D11Markers: SIMULATION_END once per Remix frame, at the
     // first of RenderRemix / FinishRemixFrame (game thread, under the context lock).

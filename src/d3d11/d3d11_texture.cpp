@@ -13,8 +13,10 @@ namespace dxvk {
     const D3D11_COMMON_TEXTURE_DESC*  pDesc,
           D3D11_RESOURCE_DIMENSION    Dimension,
           DXGI_USAGE                  DxgiUsage,
-          VkImage                     vkImage)
-  : m_interface(pInterface), m_device(pDevice), m_dimension(Dimension), m_desc(*pDesc), m_dxgiUsage(DxgiUsage) {
+          VkImage                     vkImage,
+          bool                        HighRangeImage)
+  : m_interface(pInterface), m_device(pDevice), m_dimension(Dimension), m_desc(*pDesc), m_dxgiUsage(DxgiUsage),
+    m_highRangeImage(HighRangeImage) {
     DXGI_VK_FORMAT_MODE   formatMode   = GetFormatMode();
     DXGI_VK_FORMAT_INFO   formatInfo   = m_device->LookupFormat(m_desc.Format, formatMode);
     DXGI_VK_FORMAT_FAMILY formatFamily = m_device->LookupFamily(m_desc.Format, formatMode);
@@ -23,7 +25,8 @@ namespace dxvk {
 
     DxvkImageCreateInfo imageInfo;
     imageInfo.type            = GetVkImageType();
-    imageInfo.format          = formatInfo.Format;
+    // HDR10 output: the game still sees its own format, the image holds colours above 1.
+    imageInfo.format          = m_highRangeImage ? VK_FORMAT_R16G16B16A16_SFLOAT : formatInfo.Format;
     imageInfo.flags           = 0;
     imageInfo.sampleCount     = VK_SAMPLE_COUNT_1_BIT;
     imageInfo.extent.width    = m_desc.Width;
@@ -58,6 +61,10 @@ namespace dxvk {
       }
     }
 
+    // No view reinterprets a high range image: its texels are larger than those of the game's format family.
+    if (m_highRangeImage)
+      formatFamily = DXGI_VK_FORMAT_FAMILY();
+
     // The image must be marked as mutable if it can be reinterpreted
     // by a view with a different format. Depth-stencil formats cannot
     // be reinterpreted in Vulkan, so we'll ignore those.
@@ -85,7 +92,8 @@ namespace dxvk {
       imageInfo.access |= VK_ACCESS_SHADER_READ_BIT;
     }
     
-    if (m_desc.BindFlags & D3D11_BIND_RENDER_TARGET) {
+    // The swap chain draws the HUD and the Remix menu into a high range image.
+    if ((m_desc.BindFlags & D3D11_BIND_RENDER_TARGET) || m_highRangeImage) {
       imageInfo.usage  |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
       imageInfo.stages |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
       imageInfo.access |= VK_ACCESS_COLOR_ATTACHMENT_READ_BIT
@@ -372,6 +380,32 @@ namespace dxvk {
 
     if (Plane >= planeCount)
       return false;
+
+    // Every view of a high range image has the image's format (GetViewFormat). The game gets the views
+    // that its own format allows.
+    if (m_highRangeImage) {
+      if (!CheckFormatFeatureSupport(imageInfo.format, GetImageFormatFeatures(BindFlags)))
+        return false;
+
+      if (viewFormat.Format == baseFormat.Format)
+        return true;
+
+      DXGI_VK_FORMAT_FAMILY formatFamily = m_device->LookupFamily(m_desc.Format, formatMode);
+
+      for (uint32_t i = 0; i < formatFamily.FormatCount; i++) {
+        if (formatFamily.Formats[i] == viewFormat.Format) {
+          static std::atomic<bool> s_errorShown = { false };
+
+          if (!s_errorShown.exchange(true))
+            Logger::warn(str::format("D3D11: A view of the HDR10 back buffer has the format ", Format,
+              ", whose colour conversion is missing"));
+
+          return true;
+        }
+      }
+
+      return false;
+    }
 
     if (imageInfo.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) {
       // Check whether the given combination of image
@@ -1116,9 +1150,10 @@ namespace dxvk {
           D3D11Device*                pDevice,
     const D3D11_COMMON_TEXTURE_DESC*  pDesc,
           DXGI_USAGE                  DxgiUsage,
-          VkImage                     vkImage)
+          VkImage                     vkImage,
+          bool                        HighRangeImage)
   : D3D11DeviceChild<ID3D11Texture2D1>(pDevice),
-    m_texture (this, pDevice, pDesc, D3D11_RESOURCE_DIMENSION_TEXTURE2D, DxgiUsage, vkImage),
+    m_texture (this, pDevice, pDesc, D3D11_RESOURCE_DIMENSION_TEXTURE2D, DxgiUsage, vkImage, HighRangeImage),
     m_interop (this, &m_texture),
     m_surface (this, &m_texture),
     m_resource(this),

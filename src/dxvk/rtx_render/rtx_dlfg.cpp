@@ -562,6 +562,7 @@ namespace dxvk {
                                             present.frameInterpolation.depth,
                                             interpolatedFrameIndex,
                                             present.frameInterpolation.interpolatedFrameCount,
+                                            m_info.format.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT,
                                             present.frameInterpolation.resetHistory);
 
     // The acquired image is still presented if FG fails.
@@ -1460,6 +1461,7 @@ namespace dxvk {
                           Rc<DxvkImageView> primaryDepth,                      // VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
                           uint32_t interpolatedFrameIndex,                     // starts at 0
                           uint32_t interpolatedFrameCount,                     // total number of frames we will interpolate before the next rendered frame
+                          bool colorIsHdr,
                           bool resetHistory) {
     ScopedCpuProfileZone();
 
@@ -1505,6 +1507,12 @@ namespace dxvk {
       m_contextDirty = true;
     }
 
+    // The feature is made for one output format, which changes when the swap chain switches between SDR and HDR10.
+    const VkFormat outputFormat = outputImage->info().format;
+    if (outputFormat != m_currentOutputFormat || colorIsHdr != m_currentColorIsHdr) {
+      m_contextDirty = true;
+    }
+
     if (m_contextDirty) {
       assert(m_dlfgContext != nullptr);
 
@@ -1517,12 +1525,14 @@ namespace dxvk {
       if (!m_dlfgContext->initialize(ctx,
                                 commandList->getCmdBuffer(),
                                 m_currentDisplaySize,
-                                outputImage->info().format,
+                                outputFormat,
                                 s_dlfgPreset.load() == kLitePreset)) {
         setFailed(str::format("The NGX frame generation feature could not be initialized for ",
           m_currentDisplaySize[0], "x", m_currentDisplaySize[1], ", preset ", getPresetName(), "."));
         return false;
       }
+      m_currentOutputFormat = outputFormat;
+      m_currentColorIsHdr = colorIsHdr;
       m_contextDirty = false;
       resetHistory = true;
     }
@@ -1547,6 +1557,7 @@ namespace dxvk {
                                                     Vector2(1.0f, 1.0f),
                                                     interpolatedFrameIndex,
                                                     interpolatedFrameCount,
+                                                    colorIsHdr,
                                                     resetHistory);
 
       switch (res) {

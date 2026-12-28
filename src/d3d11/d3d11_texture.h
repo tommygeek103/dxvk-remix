@@ -85,7 +85,8 @@ namespace dxvk {
       const D3D11_COMMON_TEXTURE_DESC*  pDesc,
             D3D11_RESOURCE_DIMENSION    Dimension,
             DXGI_USAGE                  DxgiUsage,
-            VkImage                     vkImage);
+            VkImage                     vkImage,
+            bool                        HighRangeImage = false);
     
     ~D3D11CommonTexture();
     
@@ -194,6 +195,28 @@ namespace dxvk {
      */
     Rc<DxvkImage> GetImage() const {
       return m_image;
+    }
+
+    /**
+     * \brief High range image
+     *
+     * The back buffer under HDR10 output. Its image is a 16-bit float one, although \c Desc and
+     * \c GetPackedFormat name the 8-bit format the game asked for. Views use the image's format, and
+     * copies from or to other resources are converted (see D3D11DeviceContext::CopyImage).
+     * \returns Whether the image is a float image behind an 8-bit format
+     */
+    bool HasHighRangeImage() const {
+      return m_highRangeImage;
+    }
+
+    /**
+     * \brief Picks the Vulkan format of a view
+     *
+     * \param [in] Format The format that the view's DXGI format maps to
+     * \returns \c Format, or the image's own format for a high range image
+     */
+    VkFormat GetViewFormat(VkFormat Format) const {
+      return m_highRangeImage ? m_image->info().format : Format;
     }
 
     // NV-DXVK start: Remix host import copy-on-write. Set when Remix samples
@@ -417,6 +440,7 @@ namespace dxvk {
     D3D11_COMMON_TEXTURE_MAP_MODE m_mapMode;
     DXGI_USAGE                    m_dxgiUsage;
     VkFormat                      m_packedFormat;
+    bool                          m_highRangeImage;
     
     Rc<DxvkImage>                 m_image;
     std::atomic<bool>             m_remixShared = { false };  // NV-DXVK
@@ -640,7 +664,8 @@ namespace dxvk {
             D3D11Device*                pDevice,
       const D3D11_COMMON_TEXTURE_DESC*  pDesc,
             DXGI_USAGE                  DxgiUsage,
-            VkImage                     vkImage);
+            VkImage                     vkImage,
+            bool                        HighRangeImage = false);
     
     ~D3D11Texture2D();
     

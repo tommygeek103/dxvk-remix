@@ -75,4 +75,17 @@ namespace dxvk {
           HMONITOR                hMonitor,
           RECT*                   pRect);
 
+  /**
+   * \brief Queries whether Windows shows HDR on a window's display
+   *
+   * HDR10 output (rtx.tonemap.hdrEnabled) follows this. Some drivers accept an ST.2084 swap chain
+   * even with HDR off (Windows then converts it back to SDR), so the swap chain format alone cannot
+   * tell. Asked through the display configuration API rather than DXGI, because this module hosts
+   * DXVK's own DXGI. Advanced color with "wide color enforced" is SDR auto color management, not HDR.
+   * \param [in] window The window
+   * \returns \c true if HDR is on for the display that shows the window
+   */
+  bool IsWindowsHdrEnabled(
+          HWND                    window);
+
 }

@@ -488,10 +488,16 @@ struct RemixFxArgs {
   float timeSeconds;
   uint frameIndex;
   uint passIndex;
-  uint padding;
+  float displayPeak;     // the tone mapper's peak: 1, or above 1 in HDR10 output
 };
 layout(push_constant) ConstantBuffer<RemixFxArgs> cb;
 ```
+
+`displayPeak` is the brightest value that the tone mapper gives a `display`
+effect, relative to paper white. It is 1 in SDR. While HDR10 output is active
+it is `rtx.tonemap.hdrPeakNits / rtx.tonemap.hdrPaperWhiteNits`, about 5 with
+the defaults, so an effect that clamps to 1 there cuts the highlights off.
+Runtimes before 2026-12-28 leave it at 0.
 
 `imageSize` is the output image and is the same in every pass. `dispatchSize`
 is what this pass was dispatched over: the extent of its `over` texture, or the

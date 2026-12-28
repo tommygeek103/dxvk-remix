@@ -49,6 +49,8 @@ namespace dxvk {
     auto lock = LockContext();
     m_remixTarget = image;
     EndReflexSimulation();
+    // With ray tracing off (a host's raster view) injectRTX leaves the game's own picture in the image.
+    m_remixRendered |= render && RtxOptions::enableRaytracing();
     if (render) {
       EmitCs([image, frameId = m_remixFrameId, bound = sceneCommandsIssued(*m_device)](DxvkContext* ctx) {
         auto* rtx = static_cast<RtxContext*>(ctx);
@@ -60,18 +62,21 @@ namespace dxvk {
     }
   }
 
-  bool D3D11ImmediateContext::FinishRemixFrame(const Rc<DxvkImage>& image, uint64_t& frameId) {
+  bool D3D11ImmediateContext::FinishRemixFrame(const Rc<DxvkImage>& image, bool hdrOutput, uint64_t& frameId, bool& rendered) {
     auto lock = LockContext();
+    rendered = false;
     if (m_remixTarget != image) {
       return false;
     }
     EndReflexSimulation();
     frameId = m_remixFrameId++;
+    rendered = std::exchange(m_remixRendered, false);
     m_remixTarget = nullptr;
-    EmitCs([image, frameId](DxvkContext* ctx) {
+    // The game's own picture ends at UI white, so a screenshot of it is an SDR one.
+    EmitCs([image, frameId, hdrCapture = hdrOutput && rendered](DxvkContext* ctx) {
       auto* rtx = static_cast<RtxContext*>(ctx);
       rtx->endFrame(frameId, image, false);
-      rtx->getCommonObjects()->metaScreenshot().capture(rtx, image, false);
+      rtx->getCommonObjects()->metaScreenshot().capture(rtx, image, hdrCapture);
       rtx->onPresent(image);
     });
     return true;

@@ -76,7 +76,7 @@ namespace dxvk {
       auto formatInfo = pDevice->LookupFormat(pDesc->Format, texture->GetFormatMode());
       
       DxvkImageViewCreateInfo viewInfo;
-      viewInfo.format  = formatInfo.Format;
+      viewInfo.format  = texture->GetViewFormat(formatInfo.Format);
       viewInfo.aspect  = formatInfo.Aspect;
       viewInfo.swizzle = formatInfo.Swizzle;
       viewInfo.usage   = VK_IMAGE_USAGE_SAMPLED_BIT;

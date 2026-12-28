@@ -150,13 +150,18 @@ namespace {
     if (!host) {
       return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
     }
-    return remix_api::drawScreenOverlay(*host, layers, count, alphaCutoffs, [host](void* texture2D) {
+    return remix_api::drawScreenOverlay(*host, layers, count, alphaCutoffs, [host](void* texture2D, VkFormat& format) {
       D3D11_TEXTURE2D_DESC desc;
       D3D11Texture2D* texture = registeredTexture(*host, texture2D, desc);
       if (!texture || desc.SampleDesc.Count != 1 || desc.ArraySize != 1 || desc.Usage == D3D11_USAGE_STAGING) {
         return Rc<DxvkImage>();
       }
-      return texture->GetCommonTexture()->GetImage();
+      const D3D11CommonTexture* common = texture->GetCommonTexture();
+      Rc<DxvkImage> image = common->GetImage();
+      if (image != nullptr) {
+        format = common->HasHighRangeImage() ? common->GetPackedFormat() : image->info().format;
+      }
+      return image;
     });
   }
 

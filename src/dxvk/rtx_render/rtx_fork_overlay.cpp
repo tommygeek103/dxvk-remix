@@ -269,7 +269,7 @@ namespace fork_hooks {
     for (uint32_t i = 0; i < count; ++i) {
       const auto& source = layers[i];
       auto& slot = m_gpuScreenOverlay[i];
-      const VkFormat format = source.image->info().format;
+      const VkFormat format = source.format;
       const VkExtent3D extent = source.image->mipLevelExtent(0);
 
       if (slot.image == nullptr
@@ -307,12 +307,29 @@ namespace fork_hooks {
         viewInfo.numLayers = 1;
 
         slot.view = m_device->createImageView(slot.image, viewInfo);
+
+        // The blit below, unlike the copy, expects its target in the image's default layout.
+        if (source.image->info().format != format) {
+          initImage(slot.image, slot.image->getAvailableSubresources(), VK_IMAGE_LAYOUT_UNDEFINED);
+        }
       }
 
       const VkImageSubresourceLayers mip0 = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-      copyImage(slot.image, mip0, VkOffset3D { 0, 0, 0 },
-                source.image, mip0, VkOffset3D { 0, 0, 0 },
-                VkExtent3D { extent.width, extent.height, 1 });
+      if (source.image->info().format == format) {
+        copyImage(slot.image, mip0, VkOffset3D { 0, 0, 0 },
+                  source.image, mip0, VkOffset3D { 0, 0, 0 },
+                  VkExtent3D { extent.width, extent.height, 1 });
+      } else {
+        // The conversion limits color and alpha to what the host's own format holds.
+        VkImageBlit region;
+        region.srcSubresource = mip0;
+        region.srcOffsets[0]  = VkOffset3D { 0, 0, 0 };
+        region.srcOffsets[1]  = VkOffset3D { int32_t(extent.width), int32_t(extent.height), 1 };
+        region.dstSubresource = region.srcSubresource;
+        region.dstOffsets[0]  = region.srcOffsets[0];
+        region.dstOffsets[1]  = region.srcOffsets[1];
+        blitImage(slot.image, VkComponentMapping(), source.image, VkComponentMapping(), region, VK_FILTER_NEAREST);
+      }
 
       slot.flags   = source.flags;
       slot.opacity = source.opacity;

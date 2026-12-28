@@ -63,7 +63,7 @@ namespace dxvk {
 
     bool isEnabled() const { return tonemappingEnabled(); }
 
-    // HDR10 output. The D3D9 swap chain sets this when it created an ST.2084 swap chain and a
+    // HDR10 output. The D3D9 and D3D11 swap chains set this when they created an ST.2084 swap chain and a
     // float back buffer for rtx.tonemap.hdrEnabled. While it is set, the image stays display
     // referred relative to paper white (1 = rtx.tonemap.hdrPaperWhiteNits, up to the peak), and
     // the present blit encodes it to BT.2020 PQ.

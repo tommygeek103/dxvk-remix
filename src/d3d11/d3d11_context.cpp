@@ -638,7 +638,15 @@ namespace dxvk {
       // Create a view with an integer format if necessary
       Rc<DxvkImageView> imageView = uav->GetImageView();
       
-      if (uavFormat != rawFormat) {
+      // The integers are the bytes of the game's 8-bit format, which a high range image does not have.
+      const bool highRangeImage = GetCommonTexture(uav->GetViewInfo().pResource)->HasHighRangeImage();
+
+      if (highRangeImage) {
+        for (uint32_t i = 0; i < 4; i++)
+          clearValue.color.float32[i] = float(Values[i] & 0xFFu) / 255.0f;
+      }
+
+      if (uavFormat != rawFormat && !highRangeImage) {
         DxvkImageViewCreateInfo info = imageView->info();
         info.format = rawFormat;
         
@@ -1051,12 +1059,26 @@ namespace dxvk {
       srcSubresource.mipLevel,
       srcSubresource.arrayLayer, 1 };
     
+    // A high range image takes part through an image in the game's own format.
+    const VkImageSubresourceLayers copyLayers = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    const VkExtent3D dstExtent = dstTextureInfo->MipLevelExtent(dstSubresource.mipLevel);
+    const bool dstHighRange = dstTextureInfo->HasHighRangeImage() && !srcTextureInfo->HasHighRangeImage();
+    const bool srcHighRange = srcTextureInfo->HasHighRangeImage() && !dstTextureInfo->HasHighRangeImage();
+
+    const Rc<DxvkImage> dstImage = dstHighRange
+      ? CreateHighRangeCopyImage(dstTextureInfo, dstExtent)
+      : dstTextureInfo->GetImage();
+    const Rc<DxvkImage> srcImage = srcHighRange
+      ? EmitCopyFromHighRange(srcTextureInfo, srcSubresourceLayers, VkOffset3D { 0, 0, 0 },
+          srcTextureInfo->MipLevelExtent(srcSubresource.mipLevel))
+      : srcTextureInfo->GetImage();
+
     if (srcDesc.SampleDesc.Count == 1 || m_parent->GetOptions()->disableMsaa) {
       EmitCs([
-        cDstImage  = dstTextureInfo->GetImage(),
-        cSrcImage  = srcTextureInfo->GetImage(),
-        cDstLayers = dstSubresourceLayers,
-        cSrcLayers = srcSubresourceLayers
+        cDstImage  = dstImage,
+        cSrcImage  = srcImage,
+        cDstLayers = dstHighRange ? copyLayers : dstSubresourceLayers,
+        cSrcLayers = srcHighRange ? copyLayers : srcSubresourceLayers
       ] (DxvkContext* ctx) {
         const DxvkGpuWorkScope work(*ctx, perf::GpuWork::GameCopies);
         ctx->copyImage(
@@ -1069,10 +1091,10 @@ namespace dxvk {
         Format, DXGI_VK_FORMAT_MODE_ANY).Format;
       
       EmitCs([
-        cDstImage  = dstTextureInfo->GetImage(),
-        cSrcImage  = srcTextureInfo->GetImage(),
-        cDstSubres = dstSubresourceLayers,
-        cSrcSubres = srcSubresourceLayers,
+        cDstImage  = dstImage,
+        cSrcImage  = srcImage,
+        cDstSubres = dstHighRange ? copyLayers : dstSubresourceLayers,
+        cSrcSubres = srcHighRange ? copyLayers : srcSubresourceLayers,
         cFormat    = format
       ] (DxvkContext* ctx) {
         const DxvkGpuWorkScope work(*ctx, perf::GpuWork::GameCopies);
@@ -1086,6 +1108,9 @@ namespace dxvk {
         ctx->resolveImage(cDstImage, cSrcImage, region, cFormat);
       });
     }
+
+    if (dstHighRange)
+      EmitCopyToHighRange(dstTextureInfo, dstSubresourceLayers, VkOffset3D { 0, 0, 0 }, dstExtent, dstImage);
 
     if (dstTextureInfo->HasSequenceNumber())
       TrackTextureSequenceNumber(dstTextureInfo, DstSubresource);
@@ -3334,6 +3359,96 @@ namespace dxvk {
   // NV-DXVK end
 
 
+  Rc<DxvkImage> D3D11DeviceContext::CreateHighRangeCopyImage(
+          D3D11CommonTexture*               pTexture,
+          VkExtent3D                        Extent) {
+    static std::atomic<bool> s_messageShown = { false };
+
+    if (!s_messageShown.exchange(true))
+      Logger::info("D3D11: The HDR10 back buffer is copied; such copies are converted to the game's format");
+
+    DxvkImageCreateInfo info;
+    info.type        = VK_IMAGE_TYPE_2D;
+    info.format      = pTexture->GetPackedFormat();
+    info.flags       = 0;
+    info.sampleCount = VK_SAMPLE_COUNT_1_BIT;
+    info.extent      = Extent;
+    info.numLayers   = 1;
+    info.mipLevels   = 1;
+    info.usage       = VK_IMAGE_USAGE_SAMPLED_BIT
+                     | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+                     | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+                     | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    info.stages      = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                     | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                     | VK_PIPELINE_STAGE_TRANSFER_BIT;
+    info.access      = VK_ACCESS_SHADER_READ_BIT
+                     | VK_ACCESS_TRANSFER_READ_BIT
+                     | VK_ACCESS_TRANSFER_WRITE_BIT
+                     | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT
+                     | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    info.tiling      = VK_IMAGE_TILING_OPTIMAL;
+    info.layout      = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    return m_device->createImage(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+      DxvkMemoryStats::Category::AppTexture, "copy of the HDR10 back buffer");
+  }
+
+
+  Rc<DxvkImage> D3D11DeviceContext::EmitCopyFromHighRange(
+          D3D11CommonTexture*               pTexture,
+    const VkImageSubresourceLayers&         Layers,
+          VkOffset3D                        Offset,
+          VkExtent3D                        Extent) {
+    Rc<DxvkImage> copy = CreateHighRangeCopyImage(pTexture, Extent);
+
+    VkImageBlit region;
+    region.srcSubresource = Layers;
+    region.srcOffsets[0]  = VkOffset3D { Offset.x, Offset.y, 0 };
+    region.srcOffsets[1]  = VkOffset3D { Offset.x + int32_t(Extent.width), Offset.y + int32_t(Extent.height), 1 };
+    region.dstSubresource = VkImageSubresourceLayers { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    region.dstOffsets[0]  = VkOffset3D { 0, 0, 0 };
+    region.dstOffsets[1]  = VkOffset3D { int32_t(Extent.width), int32_t(Extent.height), 1 };
+
+    EmitCs([
+      cCopy   = copy,
+      cImage  = pTexture->GetImage(),
+      cRegion = region
+    ] (DxvkContext* ctx) {
+      const DxvkGpuWorkScope work(*ctx, perf::GpuWork::GameCopies);
+      // A blit, unlike a copy, expects its target in the image's default layout, which a new image is not in.
+      ctx->initImage(cCopy, cCopy->getAvailableSubresources(), VK_IMAGE_LAYOUT_UNDEFINED);
+      ctx->blitImage(cCopy, VkComponentMapping(), cImage, VkComponentMapping(), cRegion, VK_FILTER_NEAREST);
+    });
+
+    return copy;
+  }
+
+
+  void D3D11DeviceContext::EmitCopyToHighRange(
+          D3D11CommonTexture*               pTexture,
+    const VkImageSubresourceLayers&         Layers,
+          VkOffset3D                        Offset,
+          VkExtent3D                        Extent,
+          Rc<DxvkImage>                     Copy) {
+    VkImageBlit region;
+    region.srcSubresource = VkImageSubresourceLayers { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    region.srcOffsets[0]  = VkOffset3D { 0, 0, 0 };
+    region.srcOffsets[1]  = VkOffset3D { int32_t(Extent.width), int32_t(Extent.height), 1 };
+    region.dstSubresource = Layers;
+    region.dstOffsets[0]  = VkOffset3D { Offset.x, Offset.y, 0 };
+    region.dstOffsets[1]  = VkOffset3D { Offset.x + int32_t(Extent.width), Offset.y + int32_t(Extent.height), 1 };
+
+    EmitCs([
+      cImage  = pTexture->GetImage(),
+      cCopy   = std::move(Copy),
+      cRegion = region
+    ] (DxvkContext* ctx) {
+      const DxvkGpuWorkScope work(*ctx, perf::GpuWork::GameCopies);
+      ctx->blitImage(cImage, VkComponentMapping(), cCopy, VkComponentMapping(), cRegion, VK_FILTER_NEAREST);
+    });
+  }
+
+
   void D3D11DeviceContext::CopyImage(
           D3D11CommonTexture*               pDstTexture,
     const VkImageSubresourceLayers*         pDstLayers,
@@ -3411,14 +3526,29 @@ namespace dxvk {
     bool dstIsImage = pDstTexture->GetMapMode() != D3D11_COMMON_TEXTURE_MAP_MODE_STAGING;
     bool srcIsImage = pSrcTexture->GetMapMode() != D3D11_COMMON_TEXTURE_MAP_MODE_STAGING;
 
+    // A high range image takes part through an image in the game's own format. Such a texture is a back
+    // buffer, so it has one mip level and one array layer. Between two of them the copy is direct.
+    const VkImageSubresourceLayers copyLayers = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    const bool dstHighRange = pDstTexture->HasHighRangeImage() && !pSrcTexture->HasHighRangeImage();
+    const bool srcHighRange = pSrcTexture->HasHighRangeImage() && !pDstTexture->HasHighRangeImage();
+
+    const Rc<DxvkImage> dstImage = dstHighRange
+      ? CreateHighRangeCopyImage(pDstTexture, dstExtent)
+      : pDstTexture->GetImage();
+    const Rc<DxvkImage> srcImage = srcHighRange
+      ? EmitCopyFromHighRange(pSrcTexture, *pSrcLayers, SrcOffset, SrcExtent)
+      : pSrcTexture->GetImage();
+    const VkOffset3D dstImageOffset = dstHighRange ? VkOffset3D { 0, 0, 0 } : DstOffset;
+    const VkOffset3D srcImageOffset = srcHighRange ? VkOffset3D { 0, 0, 0 } : SrcOffset;
+
     if (dstIsImage && srcIsImage) {
       EmitCs([
-        cDstImage  = pDstTexture->GetImage(),
-        cSrcImage  = pSrcTexture->GetImage(),
-        cDstLayers = *pDstLayers,
-        cSrcLayers = *pSrcLayers,
-        cDstOffset = DstOffset,
-        cSrcOffset = SrcOffset,
+        cDstImage  = dstImage,
+        cSrcImage  = srcImage,
+        cDstLayers = dstHighRange ? copyLayers : *pDstLayers,
+        cSrcLayers = srcHighRange ? copyLayers : *pSrcLayers,
+        cDstOffset = dstImageOffset,
+        cSrcOffset = srcImageOffset,
         cExtent    = SrcExtent
       ] (DxvkContext* ctx) {
         const DxvkGpuWorkScope work(*ctx, perf::GpuWork::GameCopies);
@@ -3474,9 +3604,9 @@ namespace dxvk {
               pDstLayers->mipLevel, pDstLayers->baseArrayLayer + i, 1 };
 
             EmitCs([
-              cDstImage   = pDstTexture->GetImage(),
-              cDstLayers  = dstLayer,
-              cDstOffset  = DstOffset,
+              cDstImage   = dstImage,
+              cDstLayers  = dstHighRange ? copyLayers : dstLayer,
+              cDstOffset  = dstImageOffset,
               cDstExtent  = dstExtent,
               cSrcBuffer  = pSrcTexture->GetMappedBuffer(srcSubresource),
               cSrcLayout  = pSrcTexture->GetSubresourceLayout(srcAspectMask, srcSubresource),
@@ -3504,9 +3634,9 @@ namespace dxvk {
               pSrcLayers->mipLevel, pSrcLayers->baseArrayLayer + i, 1 };
 
             EmitCs([
-              cSrcImage   = pSrcTexture->GetImage(),
-              cSrcLayers  = srcLayer,
-              cSrcOffset  = SrcOffset,
+              cSrcImage   = srcImage,
+              cSrcLayers  = srcHighRange ? copyLayers : srcLayer,
+              cSrcOffset  = srcImageOffset,
               cSrcExtent  = SrcExtent,
               cDstBuffer  = pDstTexture->GetMappedBuffer(dstSubresource),
               cDstLayout  = pDstTexture->GetSubresourceLayout(dstAspectMask, dstSubresource),
@@ -3571,6 +3701,9 @@ namespace dxvk {
         }
       }
     }
+
+    if (dstHighRange)
+      EmitCopyToHighRange(pDstTexture, *pDstLayers, DstOffset, dstExtent, dstImage);
 
     if (pDstTexture->HasSequenceNumber()) {
       for (uint32_t i = 0; i < pDstLayers->layerCount; i++) {
@@ -3733,10 +3866,17 @@ namespace dxvk {
       pDstSubresource->arrayLayer, pDstTexture->Desc()->MipLevels);
 
     if (dstIsImage) {
+      // The bytes are in the game's own format, which a high range image does not have.
+      const VkImageSubresourceLayers dstLayers = vk::makeSubresourceLayers(*pDstSubresource);
+      const bool dstHighRange = pDstTexture->HasHighRangeImage();
+      const Rc<DxvkImage> dstImage = dstHighRange
+        ? CreateHighRangeCopyImage(pDstTexture, DstExtent)
+        : pDstTexture->GetImage();
+
       EmitCs([
-        cDstImage         = pDstTexture->GetImage(),
-        cDstLayers        = vk::makeSubresourceLayers(*pDstSubresource),
-        cDstOffset        = DstOffset,
+        cDstImage         = dstImage,
+        cDstLayers        = dstHighRange ? VkImageSubresourceLayers { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 } : dstLayers,
+        cDstOffset        = dstHighRange ? VkOffset3D { 0, 0, 0 } : DstOffset,
         cDstExtent        = DstExtent,
         cStagingSlice     = std::move(StagingBuffer),
         cPackedFormat     = pDstTexture->GetPackedFormat()
@@ -3758,6 +3898,9 @@ namespace dxvk {
             cPackedFormat);
         }
       });
+
+      if (dstHighRange)
+        EmitCopyToHighRange(pDstTexture, dstLayers, DstOffset, DstExtent, dstImage);
     } else {
       // If the destination image is backed only by a buffer, we need to use
       // the packed buffer copy function which does not know about planes and

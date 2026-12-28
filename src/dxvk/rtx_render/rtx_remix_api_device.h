@@ -203,7 +203,7 @@ namespace dxvk {
     // It returns null when the texture cannot be an overlay layer, and the call then returns INVALID_ARGUMENTS.
     remixapi_ErrorCode drawScreenOverlay(RemixApiDevice& device, const remixapi_ScreenOverlayLayerD3D11* layers,
                                          uint32_t count, const float* alphaCutoffs,
-                                         const std::function<Rc<DxvkImage>(void*)>& resolve);
+                                         const std::function<Rc<DxvkImage>(void*, VkFormat&)>& resolve);
 
     // Imports source under hash, or with replaceOnly re-points the live texture hash at it.
     remixapi_ErrorCode importTexture(const RemixApiImportSource* source, uint64_t hash, uint32_t encoding,

@@ -6240,7 +6240,7 @@ namespace dxvk {
 
     remixapi_ErrorCode drawScreenOverlay(RemixApiDevice& device, const remixapi_ScreenOverlayLayerD3D11* layers,
                                          uint32_t count, const float* alphaCutoffs,
-                                         const std::function<Rc<DxvkImage>(void*)>& resolve) {
+                                         const std::function<Rc<DxvkImage>(void*, VkFormat&)>& resolve) {
       if (count > REMIXAPI_SCREEN_OVERLAY_MAX_LAYERS || (count != 0 && !layers)) {
         return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
       }
@@ -6269,12 +6269,11 @@ namespace dxvk {
         if (!std::isfinite(layer.opacity)) {
           return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
         }
-        Rc<DxvkImage> image = resolve(layer.texture2D);
-        if (image == nullptr) {
+        RtxContext::GpuScreenOverlaySource source;
+        source.image = resolve(layer.texture2D, source.format);
+        if (source.image == nullptr) {
           return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
         }
-        RtxContext::GpuScreenOverlaySource source;
-        source.image = std::move(image);
         source.flags = (layer.flags & REMIXAPI_SCREEN_OVERLAY_LAYER_PREMULTIPLIED)
           ? SCREEN_OVERLAY_FLAG_PREMULTIPLIED : 0u;
         source.opacity = std::clamp(layer.opacity, 0.0f, 1.0f);

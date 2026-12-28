@@ -308,6 +308,7 @@ namespace dxvk {
                   Rc<DxvkImageView> primaryDepth,                      // VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
                   uint32_t interpolatedFrameIndex,                     // starts at 0
                   uint32_t interpolatedFrameCount,                     // total number of frames we will interpolate before the next rendered frame
+                  bool colorIsHdr,                                     // the color buffer and the output are HDR10 (PQ)
                   bool resetHistory = false);
 
     Rc<RtxSemaphore>& getFrameEndSemaphore() {
@@ -353,6 +354,8 @@ namespace dxvk {
     mutable std::mutex m_failureMutex;
     std::string m_failureReason;
     uint32_t m_currentDisplaySize[2] = { 0,0 };
+    VkFormat m_currentOutputFormat = VK_FORMAT_UNDEFINED;
+    bool m_currentColorIsHdr = false;
     bool m_contextDirty = true;
     
     DxvkDLFGCommandListArray m_dlfgEvalCommandLists;

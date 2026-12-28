@@ -297,7 +297,7 @@ The header declares them; you never write the numbers yourself.
 |---|---|---|
 | The image coming in | `InputColor` | `Sampler2D<float4>`, linear clamp |
 | The image going out | `OutputColor` | `RWTexture2D<float4>`, RGBA16F, output size |
-| Per-pass constants | `cb` | `imageSize`, `invImageSize`, `dispatchSize`, `timeSeconds`, `frameIndex`, `passIndex` |
+| Per-pass constants | `cb` | `imageSize`, `invImageSize`, `dispatchSize`, `timeSeconds`, `frameIndex`, `passIndex`, `displayPeak` |
 | Frame data | `remixFxFrame` | camera matrices, render size, time step, history flags, exposure |
 | Your parameters | `remixFxParam*()` | read by component index |
 | Scene inputs | `RemixFxLinearDepth`, `RemixFxMotion`, ... | render resolution, may be missing |

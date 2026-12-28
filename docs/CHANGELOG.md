@@ -28,6 +28,27 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-28
+
+### HDR10 output for D3D11 games
+The D3D11 swap chain now follows `rtx.tonemap.hdrEnabled` and Windows HDR, as the D3D9 one does. The back buffer keeps the 8-bit format the game asked for, but its image is 16-bit float, so highlights above UI white survive until the present blit encodes them to PQ. Copies, uploads and clears of the back buffer convert between the two formats. Frames without Remix output (main menu, loading screens) stay at UI white, and a Remix frame ends at the tone curve's peak, also where an effect after the tone mapper adds light.
+- Options: none new. `rtx.tonemap.hdrEnabled`, `hdrPeakNits`, `hdrPaperWhiteNits` and `hdrUiNits` now also apply to D3D11.
+- Decided once, when the game creates its swap chain: turning HDR on in Windows takes effect after a restart of the game. Turning it off takes effect when the swap chain is created again.
+- Not covered: multisampled back buffers and back buffers that are not 8-bit RGBA or BGRA stay SDR.
+- Log: `[HDR] D3D11 swap chain ...` names the option, the Windows state and the choice.
+- Commits: the commit that adds this entry.
+
+### Frame generation with HDR10 output
+DLSS Frame Generation is told that its input is HDR. FSR Frame Generation no longer gets a HUD-less copy there: that copy is gamma encoded and the presented image is PQ, so nearly every pixel counted as HUD and repeated the real frame. The HUD is interpolated with the scene instead. Both apply to D3D9 and D3D11.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### RemixFX effects can read the display's peak
+`cb.displayPeak` is the brightest value that the tone mapper gives a `display` effect: 1 in SDR, `hdrPeakNits / hdrPaperWhiteNits` in HDR10 output. It takes the place of the unused `padding`, so existing effects keep working.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixFx.md](RemixFx.md)
+
 ## 2026-12-27
 
 ### Rain drops show the scene behind them

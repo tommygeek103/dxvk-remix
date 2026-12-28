@@ -7,6 +7,7 @@
 #include "../dxvk/rtx_render/rtx_dlfg.h"
 #include "../dxvk/rtx_render/rtx_fork_fsr_framegen.h"
 #include "../dxvk/rtx_render/rtx_overlay_window.h"
+#include "../dxvk/rtx_render/rtx_tone_mapping.h"
 
 #include <cassert>
 #include <mutex>
@@ -121,6 +122,13 @@ namespace dxvk {
     m_frameLatencyCap(pDevice->GetOptions()->maxFrameLatency) {
     m_context->setListWork(perf::GpuWork::Present);
     CreateFrameLatencyEvent();
+
+    const bool windowsHdr = IsWindowsHdrEnabled(m_window);
+    m_hdrOutput = DxvkToneMapping::hdrEnabled() && windowsHdr;
+    Logger::info(str::format("[HDR] D3D11 swap chain ", m_desc.Width, "x", m_desc.Height,
+      ": rtx.tonemap.hdrEnabled = ", DxvkToneMapping::hdrEnabled() ? "True" : "False",
+      ", Windows HDR ", windowsHdr ? "on" : "off", ", back buffer format ", m_desc.Format, ", ",
+      WantsHdrBackBuffer() ? "HDR10 output" : "SDR output"));
 
     if (!pDevice->GetOptions()->deferSurfaceCreation)
       CreatePresenter();
@@ -388,7 +396,7 @@ namespace dxvk {
     auto immediateContext = static_cast<D3D11ImmediateContext*>(deviceContext.ptr());
     // NV-DXVK start: End the selected host frame before submitting it
     m_remixPresent = immediateContext->FinishRemixFrame(
-      m_swapImageView->image(), m_remixFrameId);
+      m_swapImageView->image(), IsHdr10Output(GetPresenter()->info()), m_remixFrameId, m_remixRendered);
     if (m_remixPresent && !m_remixWindowHooked) {
       InstallRemixWindowHook(m_window, m_device, this);
       m_remixWindowHooked = true;
@@ -447,29 +455,67 @@ namespace dxvk {
       // only have to do it only for the first frame.
       m_context->beginRecording(
         m_device->createCommandList());
-      
+
+      // As on D3D9, only the scene output switches the tone mapper to HDR.
+      const bool hdr10 = IsHdr10Output(info);
+      if (m_remixPresent)
+        DxvkToneMapping::setHdrOutputActive(hdr10);
+
+      // The game's own picture ends at UI white, as in the 8-bit back buffer it asked for. A Remix frame ends at the
+      // peak that it is tone mapped to, also where an effect after the tone mapper adds light.
+      const float uiNits = DxvkToneMapping::hdrUiNitsClamped();
+      const float maxNits = m_remixRendered
+        ? DxvkToneMapping::tonemapPeak() * DxvkToneMapping::hdrSceneToBackBufferScale() * uiNits
+        : uiNits;
+      m_blitter->setHdr10Output(hdr10, uiNits, maxNits);
+
+      // Draws the DXVK HUD and the Remix menu into the bound render target.
+      const auto drawOverlays = [&] (VkSurfaceFormatKHR format, VkExtent2D extent) {
+        if (m_hud != nullptr)
+          m_hud->render(m_context, format, extent);
+
+        // NV-DXVK start: the Remix developer menu draws over the frame that
+        // Remix rendered, as the D3D9 swapchain does. Other swapchains (the
+        // game may own several) never show it.
+        if (m_remixPresent) {
+          auto& gui = m_device->getCommon()->getImgui();
+          gui.render(m_context, extent);
+          // The input overlay only shows on window activation, and the game
+          // is normally active before the first menu frame creates it; replay
+          // the activation once the overlay exists.
+          if (!m_remixOverlayPrimed && gui.isInit() && GetForegroundWindow() == m_window) {
+            gui.wndProcHandler(m_window, WM_ACTIVATEAPP, TRUE, 0);
+            m_remixOverlayPrimed = true;
+          }
+        }
+        // NV-DXVK end
+      };
+
+      if (hdr10) {
+        // The HUD and the Remix menu are SDR: draw them before the PQ encode, where 1.0 is UI
+        // white, so they end at rtx.tonemap.hdrUiNits rather than at 10,000 nits.
+        const VkImageSubresourceLayers layers = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+        const VkExtent3D backBufferExtent = m_swapImage->info().extent;
+        m_context->copyImage(
+          m_overlayImage, layers, VkOffset3D { 0, 0, 0 },
+          m_swapImage,    layers, VkOffset3D { 0, 0, 0 },
+          backBufferExtent);
+
+        DxvkRenderTargets renderTargets;
+        renderTargets.color[0].view   = m_overlayImageTarget;
+        renderTargets.color[0].layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        m_context->bindRenderTargets(renderTargets);
+
+        drawOverlays({ m_overlayImage->info().format, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR },
+                     { backBufferExtent.width, backBufferExtent.height });
+      }
+
       m_blitter->presentImage(m_context.ptr(),
         m_imageViews.at(imageIndex), VkRect2D(),
-        m_swapImageView, VkRect2D());
+        hdr10 ? m_overlayImageView : m_swapImageView, VkRect2D());
 
-      if (m_hud != nullptr)
-        m_hud->render(m_context, info.format, info.imageExtent);
-
-      // NV-DXVK start: the Remix developer menu draws over the frame that
-      // Remix rendered, as the D3D9 swapchain does. Other swapchains (the
-      // game may own several) never show it.
-      if (m_remixPresent) {
-        auto& gui = m_device->getCommon()->getImgui();
-        gui.render(m_context, info.imageExtent);
-        // The input overlay only shows on window activation, and the game
-        // is normally active before the first menu frame creates it; replay
-        // the activation once the overlay exists.
-        if (!m_remixOverlayPrimed && gui.isInit() && GetForegroundWindow() == m_window) {
-          gui.wndProcHandler(m_window, WM_ACTIVATEAPP, TRUE, 0);
-          m_remixOverlayPrimed = true;
-        }
-      }
-      // NV-DXVK end
+      if (!hdr10)
+        drawOverlays(info.format, info.imageExtent);
 
       if (i + 1 >= SyncInterval)
         m_context->signal(m_frameLatencySignal, m_frameId);
@@ -881,9 +927,12 @@ namespace dxvk {
     if (m_backBuffer)
       m_backBuffer->ReleasePrivate();
     
-    m_swapImage         = nullptr;
-    m_swapImageView     = nullptr;
-    m_backBuffer        = nullptr;
+    m_swapImage          = nullptr;
+    m_swapImageView      = nullptr;
+    m_overlayImage       = nullptr;
+    m_overlayImageView   = nullptr;
+    m_overlayImageTarget = nullptr;
+    m_backBuffer         = nullptr;
 
     // Create new back buffer
     D3D11_COMMON_TEXTURE_DESC desc;
@@ -918,7 +967,8 @@ namespace dxvk {
      || m_desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD)
       dxgiUsage |= DXGI_USAGE_DISCARD_ON_PRESENT;
 
-    m_backBuffer = new D3D11Texture2D(m_parent, &desc, dxgiUsage, VK_NULL_HANDLE);
+    m_hdrBackBuffer = WantsHdrBackBuffer();
+    m_backBuffer = new D3D11Texture2D(m_parent, &desc, dxgiUsage, VK_NULL_HANDLE, m_hdrBackBuffer);
     m_backBuffer->AddRefPrivate();
 
     m_swapImage = GetCommonTexture(m_backBuffer)->GetImage();
@@ -935,6 +985,9 @@ namespace dxvk {
     viewInfo.minLayer   = 0;
     viewInfo.numLayers  = 1;
     m_swapImageView = m_device->createImageView(m_swapImage, viewInfo);
+
+    if (m_hdrBackBuffer)
+      CreateOverlayImage();
     
     // Initialize the image so that we can use it. Clearing
     // to black prevents garbled output for the first frame.
@@ -961,6 +1014,59 @@ namespace dxvk {
       m_context->endRecording(),
       VK_NULL_HANDLE,
       VK_NULL_HANDLE);
+  }
+
+
+  void D3D11SwapChain::CreateOverlayImage() {
+    DxvkImageCreateInfo imageInfo;
+    imageInfo.type        = VK_IMAGE_TYPE_2D;
+    imageInfo.format      = m_swapImage->info().format;
+    imageInfo.flags       = 0;
+    imageInfo.sampleCount = VK_SAMPLE_COUNT_1_BIT;
+    imageInfo.extent      = m_swapImage->info().extent;
+    imageInfo.numLayers   = 1;
+    imageInfo.mipLevels   = 1;
+    imageInfo.usage       = VK_IMAGE_USAGE_TRANSFER_DST_BIT
+                          | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+                          | VK_IMAGE_USAGE_SAMPLED_BIT;
+    imageInfo.stages      = VK_PIPELINE_STAGE_TRANSFER_BIT
+                          | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                          | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    imageInfo.access      = VK_ACCESS_TRANSFER_WRITE_BIT
+                          | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT
+                          | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                          | VK_ACCESS_SHADER_READ_BIT;
+    imageInfo.tiling      = VK_IMAGE_TILING_OPTIMAL;
+    imageInfo.layout      = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    m_overlayImage = m_device->createImage(imageInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+      DxvkMemoryStats::Category::AppTexture, "HDR10 HUD image");
+
+    DxvkImageViewCreateInfo viewInfo;
+    viewInfo.type       = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format     = imageInfo.format;
+    viewInfo.usage      = VK_IMAGE_USAGE_SAMPLED_BIT;
+    viewInfo.aspect     = VK_IMAGE_ASPECT_COLOR_BIT;
+    viewInfo.minLevel   = 0;
+    viewInfo.numLevels  = 1;
+    viewInfo.minLayer   = 0;
+    viewInfo.numLayers  = 1;
+    m_overlayImageView = m_device->createImageView(m_overlayImage, viewInfo);
+
+    viewInfo.usage      = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    m_overlayImageTarget = m_device->createImageView(m_overlayImage, viewInfo);
+  }
+
+
+  bool D3D11SwapChain::WantsHdrBackBuffer() const {
+    return m_hdrOutput
+        && m_desc.SampleDesc.Count <= 1
+        && (m_desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM
+         || m_desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM);
+  }
+
+
+  bool D3D11SwapChain::IsHdr10Output(const vk::PresenterInfo& Info) const {
+    return m_hdrBackBuffer && Info.format.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT;
   }
 
 
@@ -1032,6 +1138,14 @@ namespace dxvk {
           DXGI_FORMAT               Format,
           VkSurfaceFormatKHR*       pDstFormats) {
     uint32_t n = 0;
+
+    // HDR10 output: ask for a 10-bit ST.2084 swap chain first, unless HDR was turned off in Windows
+    // since the start: some drivers accept ST.2084 even then. The SDR formats below are also the
+    // fallback for a driver that refuses it, and HDR output then stays inactive.
+    if (WantsHdrBackBuffer() && IsWindowsHdrEnabled(m_window)) {
+      pDstFormats[n++] = { VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT };
+      pDstFormats[n++] = { VK_FORMAT_A2R10G10B10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT };
+    }
 
     switch (Format) {
       default:

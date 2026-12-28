@@ -803,6 +803,27 @@ namespace dxvk {
             D3D11CommonTexture*               pDstTexture);
     // NV-DXVK end
 
+    // Copies from and to a high range image (D3D11CommonTexture::HasHighRangeImage) go through an image in
+    // the 8-bit format that the game knows. The region belongs to one array layer and has a depth of 1.
+    Rc<DxvkImage> CreateHighRangeCopyImage(
+            D3D11CommonTexture*               pTexture,
+            VkExtent3D                        Extent);
+
+    // Copies a region of a high range image into a new image in the game's format and returns that image.
+    Rc<DxvkImage> EmitCopyFromHighRange(
+            D3D11CommonTexture*               pTexture,
+      const VkImageSubresourceLayers&         Layers,
+            VkOffset3D                        Offset,
+            VkExtent3D                        Extent);
+
+    // Copies an image of CreateHighRangeCopyImage into a region of the high range image.
+    void EmitCopyToHighRange(
+            D3D11CommonTexture*               pTexture,
+      const VkImageSubresourceLayers&         Layers,
+            VkOffset3D                        Offset,
+            VkExtent3D                        Extent,
+            Rc<DxvkImage>                     Copy);
+
     void CopyImage(
             D3D11CommonTexture*               pDstTexture,
       const VkImageSubresourceLayers*         pDstLayers,

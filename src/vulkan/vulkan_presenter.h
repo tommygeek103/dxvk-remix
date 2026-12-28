@@ -56,7 +56,7 @@ namespace dxvk::vk {
     VkExtent2D          imageExtent;
     uint32_t            imageCount;
     uint32_t            numFormats;
-    // Up to 2 HDR10 entries (d3d9 rtx.tonemap.hdrEnabled) ahead of up to 5 SDR ones (16-bit back buffers).
+    // Up to 2 HDR10 entries (rtx.tonemap.hdrEnabled) ahead of up to 5 SDR ones (16-bit back buffers).
     VkSurfaceFormatKHR  formats[8];
     uint32_t            numPresentModes;
     VkPresentModeKHR    presentModes[4];

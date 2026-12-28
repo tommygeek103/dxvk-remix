@@ -162,7 +162,7 @@ namespace dxvk {
     VkImageAspectFlags aspectMask = imageFormatInfo(formatInfo.Format)->aspectMask;
 
     DxvkImageViewCreateInfo viewInfo;
-    viewInfo.format  = formatInfo.Format;
+    viewInfo.format  = GetCommonTexture(pResource)->GetViewFormat(formatInfo.Format);
     viewInfo.swizzle = formatInfo.Swizzle;
     viewInfo.usage   = VK_IMAGE_USAGE_SAMPLED_BIT;
 
@@ -255,7 +255,7 @@ namespace dxvk {
       resourceDesc.Format, DXGI_VK_FORMAT_MODE_COLOR);
 
     DxvkImageViewCreateInfo viewInfo;
-    viewInfo.format  = formatInfo.Format;
+    viewInfo.format  = GetCommonTexture(pResource)->GetViewFormat(formatInfo.Format);
     viewInfo.aspect  = imageFormatInfo(viewInfo.format)->aspectMask;
     viewInfo.swizzle = formatInfo.Swizzle;
     viewInfo.usage   = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;

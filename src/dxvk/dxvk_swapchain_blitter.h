@@ -3,6 +3,8 @@
 #include "../dxvk/dxvk_device.h"
 #include "../dxvk/dxvk_context.h"
 
+#include <limits>
+
 namespace dxvk {
 
   /**
@@ -63,10 +65,12 @@ namespace dxvk {
      * ramp is not applied.
      * \param [in] enable Encode HDR10
      * \param [in] whiteNits Nits of back buffer 1.0 (the UI brightness)
+     * \param [in] maxNits The most nits per color channel; brighter values are cut off
      */
     void setHdr10Output(
             bool                enable,
-            float               whiteNits);
+            float               whiteNits,
+            float               maxNits = std::numeric_limits<float>::max());
 
   private:
 
@@ -83,10 +87,12 @@ namespace dxvk {
       };
       uint32_t hdr10;
       float whiteNits;
+      float maxNits;
     };
 
     bool                m_hdr10 = false;
     float               m_whiteNits = 203.0f;
+    float               m_maxNits = std::numeric_limits<float>::max();
 
     Rc<DxvkDevice>      m_device;
 

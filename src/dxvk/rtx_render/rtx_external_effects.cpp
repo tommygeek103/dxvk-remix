@@ -20,6 +20,7 @@
 #include "rtx_fork_game_state.h"
 #include "rtx_imgui.h"
 #include "rtx_postFx.h"
+#include "rtx_tone_mapping.h"
 
 #include "../imgui/imgui.h"
 #include "../../util/util_env.h"
@@ -92,7 +93,9 @@ namespace dxvk {
       float timeSeconds;
       uint32_t frameIndex;
       uint32_t passIndex;
-      uint32_t padding;
+      // The brightest value that the tone mapper gives a 'display' effect: 1, or the peak relative to paper white
+      // while HDR10 output is active.
+      float displayPeak;
     };
 
     static_assert(sizeof(ExternalEffectArgs) == 40);
@@ -2327,6 +2330,7 @@ namespace dxvk {
     args.invImageSize[1] = 1.0f / static_cast<float>(extent.height);
     args.timeSeconds = static_cast<float>(GlobalTime::get().absoluteTimeMs()) / 1000.0f;
     args.frameIndex = ctx->getDevice()->getCurrentFrameId();
+    args.displayPeak = DxvkToneMapping::tonemapPeak();
 
     ctx->bindResourceSampler(kInputBinding, linearSampler);
     ctx->bindResourceView(kLinearDepthBinding, rtOutput.m_primaryLinearViewZ.view, nullptr);

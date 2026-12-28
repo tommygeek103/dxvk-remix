@@ -332,10 +332,12 @@ namespace dxvk {
 
     // The HUD-less copies are made in the back buffer format, so no separate HUD-less format is declared.
     createFg.backBufferFormat = ffxBackBufferFormat;
-    const bool hudLessCopy = supportsHudLessCopy(backBufferFormat);
+    // They are gamma encoded, and FFX takes every pixel that differs from the presented image for HUD. The present
+    // blit encodes HDR10 output to PQ, where nearly all pixels would differ, so there is no copy then.
+    const bool hudLessCopy = !m_hdr && supportsHudLessCopy(backBufferFormat);
     if (!hudLessCopy) {
       Logger::warn(str::format("FSR FG: back buffer format ", static_cast<int>(backBufferFormat),
-        " cannot hold a HUD-less copy; the HUD is interpolated with the scene."));
+        m_hdr ? " with HDR output" : "", " cannot hold a HUD-less copy; the HUD is interpolated with the scene."));
     }
 
     const ffx::ReturnCode retCode = ffx::CreateContext(asContext(m_frameGenContext), nullptr, createFg, versionDesc, backendDesc);

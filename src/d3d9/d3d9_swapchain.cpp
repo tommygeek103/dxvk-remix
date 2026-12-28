@@ -52,53 +52,6 @@
 // NV-DXVK end
 
 namespace dxvk {
-  // HDR10 output (rtx.tonemap.hdrEnabled): whether Windows has HDR turned on for the display showing `window`.
-  // Some drivers accept an ST.2084 swap chain even with HDR off (Windows then converts it back to SDR), so
-  // the swap chain format alone cannot tell. Asked through the display configuration API rather than DXGI,
-  // because this module hosts DXVK's own DXGI. Advanced color with "wide color enforced" is SDR auto color
-  // management, not HDR.
-  static bool IsWindowsHdrEnabled(HWND window) {
-    if (window == nullptr)
-      return false;
-
-    MONITORINFOEXW monitorInfo = {};
-    monitorInfo.cbSize = sizeof(monitorInfo);
-    if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitorInfo))
-      return false;
-
-    UINT32 pathCount = 0, modeCount = 0;
-    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS)
-      return false;
-
-    std::vector<DISPLAYCONFIG_PATH_INFO> paths(pathCount);
-    std::vector<DISPLAYCONFIG_MODE_INFO> modes(modeCount);
-    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathCount, paths.data(), &modeCount, modes.data(), nullptr) != ERROR_SUCCESS)
-      return false;
-
-    for (uint32_t i = 0; i < pathCount; i++) {
-      DISPLAYCONFIG_SOURCE_DEVICE_NAME sourceName = {};
-      sourceName.header.type      = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
-      sourceName.header.size      = sizeof(sourceName);
-      sourceName.header.adapterId = paths[i].sourceInfo.adapterId;
-      sourceName.header.id        = paths[i].sourceInfo.id;
-      if (DisplayConfigGetDeviceInfo(&sourceName.header) != ERROR_SUCCESS
-       || wcscmp(sourceName.viewGdiDeviceName, monitorInfo.szDevice) != 0)
-        continue;
-
-      DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO colorInfo = {};
-      colorInfo.header.type      = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
-      colorInfo.header.size      = sizeof(colorInfo);
-      colorInfo.header.adapterId = paths[i].targetInfo.adapterId;
-      colorInfo.header.id        = paths[i].targetInfo.id;
-      if (DisplayConfigGetDeviceInfo(&colorInfo.header) != ERROR_SUCCESS)
-        return false;
-
-      return colorInfo.advancedColorEnabled && !colorInfo.wideColorEnforced;
-    }
-
-    return false;
-  }
-
   // NV-DXVK start: App Controlled FSE
   enum FSEState {
     Acquire = 0,

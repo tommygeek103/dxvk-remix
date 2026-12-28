@@ -148,6 +148,8 @@ namespace dxvk {
     // set clears it and frees the slot images.
     struct GpuScreenOverlaySource {
       Rc<DxvkImage> image;
+      // The format the host knows the image by. The back buffer's image differs from it under D3D11 HDR10 output.
+      VkFormat format = VK_FORMAT_UNDEFINED;
       uint32_t flags = 0;     // SCREEN_OVERLAY_FLAG_*
       float opacity = 1.0f;
       float rect[4] = { 0.0f, 0.0f, 1.0f, 1.0f };

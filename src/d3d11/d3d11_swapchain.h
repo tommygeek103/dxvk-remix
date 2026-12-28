@@ -78,6 +78,8 @@ namespace dxvk {
   private:
     // NV-DXVK start: Frame ownership comes from native API composition
     bool m_remixPresent = false;
+    // Whether Remix drew the presented frame. False for the game's own picture (main menu, loading screens).
+    bool m_remixRendered = false;
     bool m_remixWindowHooked = false;
     bool m_remixOverlayPrimed = false;
     uint64_t m_remixFrameId = 0;
@@ -123,8 +125,21 @@ namespace dxvk {
     Rc<DxvkDLFGPresenter>     m_dlfgPresenter;
     Rc<DxvkFSRFGPresenter>    m_fsrfgPresenter;
 
+    // HDR10 output (rtx.tonemap.hdrEnabled): whether Windows showed HDR when the swap chain was created. Decided
+    // once, so the back buffer keeps its kind until the game restarts. The Vulkan swap chain is SDR while Windows
+    // HDR is off (PickFormats).
+    bool                      m_hdrOutput = false;
+    // Whether the back buffer has a float image, which holds highlights above UI white (1.0). The game still
+    // sees its own 8-bit format. The blitter encodes the image to PQ.
+    bool                      m_hdrBackBuffer = false;
+
     Rc<DxvkImage>             m_swapImage;
     Rc<DxvkImageView>         m_swapImageView;
+    // HDR10 output: a copy of the back buffer that the HUD and the Remix menu are drawn into. The game keeps its back
+    // buffer, so they must not stay in it when a frame does not overwrite it.
+    Rc<DxvkImage>             m_overlayImage;
+    Rc<DxvkImageView>         m_overlayImageView;
+    Rc<DxvkImageView>         m_overlayImageTarget;
     Rc<DxvkSwapchainBlitter>  m_blitter;
 
     Rc<hud::Hud>              m_hud;
@@ -173,6 +188,14 @@ namespace dxvk {
     void CreateRenderTargetViews();
 
     void CreateBackBuffer();
+
+    void CreateOverlayImage();
+
+    // Whether a back buffer of the current description gets a float image for HDR10 output.
+    bool WantsHdrBackBuffer() const;
+
+    // Whether the back buffer is float and the swap chain that shows it really is ST.2084.
+    bool IsHdr10Output(const vk::PresenterInfo& Info) const;
 
     void CreateBlitter();
 

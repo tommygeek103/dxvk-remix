@@ -30,7 +30,8 @@ struct RemixFxArgs {
   float timeSeconds;
   uint frameIndex;
   uint passIndex;
-  uint padding;
+  // The brightest value the tone mapper gives a 'display' effect: 1, or more while HDR10 output is active.
+  float displayPeak;
 };
 
 struct RemixFxParameters {

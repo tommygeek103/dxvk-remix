@@ -13,13 +13,14 @@ uniform present_info_t {
   ivec2 dst_offset;
   uint  hdr10;             // 1 = encode the back buffer to HDR10 (BT.2020, PQ)
   float white_nits;        // PQ scaling: back buffer 1.0 (UI white) = this many nits
+  float max_nits;          // The most nits per color channel; brighter values are cut off
 };
 
 // HDR10 encode of a back buffer that is gamma 2.2 encoded with 1.0 at UI white (the scene was
 // scaled to stay at paper white; values above 1 are highlights): decode, BT.709 -> BT.2020, PQ
 // (ST.2084) with 1.0 at white_nits, then a light dither at the swap chain's 10-bit precision.
 vec3 encodeHdr10(vec3 color) {
-  vec3 linear709 = pow(max(color, vec3(0.0f)), vec3(2.2f));
+  vec3 linear709 = min(pow(max(color, vec3(0.0f)), vec3(2.2f)), vec3(max_nits / white_nits));
   vec3 linear2020 = max(vec3(
     dot(vec3(0.6274038960f, 0.3292830384f, 0.0433130657f), linear709),
     dot(vec3(0.0690972894f, 0.9195403951f, 0.0113623156f), linear709),
