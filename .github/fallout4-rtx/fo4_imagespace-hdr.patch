@@ -1,8 +1,8 @@
 diff --git a/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang b/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang
-index 6e02025..d9d42e5 100644
+index 6e02025..832a432 100644
 --- a/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang
 +++ b/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang
-@@ -147,6 +147,20 @@ float3 upsampleTent(Texture2D<float4> source, float2 uv, float2 texel) {
+@@ -147,6 +147,32 @@ float3 upsampleTent(Texture2D<float4> source, float2 uv, float2 texel) {
    return r * (1.0f / 16.0f);
  }
  
@@ -10,12 +10,24 @@ index 6e02025..d9d42e5 100644
 +// strength of the glow are made for SDR values, and the HDR curve is brighter from its anchor up (0.25, rtx-remix/
 +// colorgrade/FO4.conf), not only above white. The runtime sends the display's peak in the last push constant
 +// (displayPeak): 1 in SDR, 0 from runtimes without it. The value then stays as it is, up to white.
++// The curve runs per channel in the tone mapper's default basis (rtx.tonemap.primaries = 0).
++static const float3x3 kCurveBasis = float3x3(
++  0.726346493f, 0.166654825f, 0.106998682f,
++  0.134236977f, 0.700138867f, 0.165624142f,
++  0.072639547f, 0.060120508f, 0.867239952f);
++static const float3x3 kCurveBasisInverse = float3x3(
++  1.450212359f, -0.335329264f, -0.114883065f,
++  -0.253468722f, 1.510707617f, -0.257238865f,
++  -0.103896290f, -0.076639965f, 1.180536270f);
++
 +float3 sdrValue(float3 c) {
 +  const float peak = asfloat(cb.padding);
 +  if (peak > 1.0f) {
 +    const float anchor = 0.25f;
++    c = mul(kCurveBasis, c);
 +    const float3 above = max(c - anchor, 0.0f);
 +    c = min(c, anchor) + above / (1.0f + above * (1.0f / (1.0f - anchor) - 1.0f / (peak - anchor)));
++    c = max(mul(kCurveBasisInverse, c), 0.0f);
 +  }
 +  return min(c, 1.0f);
 +}
@@ -23,7 +35,7 @@ index 6e02025..d9d42e5 100644
  // Bright pass on display values with a soft knee, at half size.
  [shader("compute")]
  [numthreads(8, 8, 1)]
-@@ -164,7 +178,7 @@ void prefilterMain(uint2 pixel : SV_DispatchThreadID) {
+@@ -164,7 +190,7 @@ void prefilterMain(uint2 pixel : SV_DispatchThreadID) {
    float3 sum = 0.0f;
    for (int y = 0; y < 2; ++y) {
      for (int x = 0; x < 2; ++x) {
