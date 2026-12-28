@@ -1,104 +1,119 @@
 name: Build
 
+# Private test builds of the Fallout 4 RTX runtime (D3D11 host). Started by hand only.
+# Derived from the Remix Plus dev workflow, reduced to the release flavour.
 on:
-  push:
-    branches: [ main, 'release/**' ]
-  pull_request:
-    branches: [ main, 'release/**' ]
-  # Manual build trigger: publishing a GitHub Release (typically from
-  # modern-games-sdk-api) fires the workflow. Also enables
-  # workflow_dispatch so the Actions UI "Run workflow" button works.
-  release:
-    types: [published]
   workflow_dispatch:
+    inputs:
+      build_tag:
+        description: 'Build ID printed in the log'
+        required: true
+        default: 'fo4-test'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-windows:
     runs-on: windows-2022
-
-    strategy:
-      matrix:
-        include:
-          - build-flavour: debug
-            output-subdir: _Comp64Debug
-          - build-flavour: debugoptimized
-            output-subdir: _Comp64DebugOptimized
-          - build-flavour: release
-            output-subdir: _Comp64Release
+    timeout-minutes: 355
+    env:
+      BUILD_DIR: _Comp64Release
+      REMIX_SHADER_CACHE_MAX_GB: 3
 
     steps:
-    - name: Setup variables
-      uses: actions/github-script@v9
-      with:
-        script: core.exportVariable('GITHUB_SHA_SHORT', context.sha.substring(0, 7))
-
     - name: Checkout code
       uses: actions/checkout@v6
       with:
         submodules: recursive
+        persist-credentials: false
 
     - name: Setup Meson
-      run: pip install meson==1.1.0
+      run: pip install meson==1.8.2
 
-    - name: Install Pillow for FAST-noise embedder
-      run: pip install pillow
+    - name: Restore the shader cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}\remix-shader-cache
+        key: remix-shader-cache-release-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: remix-shader-cache-release-
 
-    - name: Fetch pinned DLSS / NGX DLL bundle
-      shell: pwsh
-      run: .\scripts\update-dlss-dlls.ps1
-
-    - name: Build
+    - name: Write the build script
       shell: pwsh
       run: |
-        Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process
-        . .\build_common.ps1
-        PerformBuild -BuildFlavour ${{matrix.build-flavour}} -BuildSubDir ${{matrix.output-subdir}} -Backend ninja -EnableTracy false copy_output
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+        "@echo off`r`ncall `"$vs\VC\Auxiliary\Build\vcvarsall.bat`" x64 >nul || exit /b 1`r`n%*`r`n" | Set-Content -Path "$env:RUNNER_TEMP\vc.cmd" -Encoding ascii
+        Get-Content "$env:RUNNER_TEMP\vc.cmd"
 
-    - name: Copy readme
-      run: copy artifacts_readme.txt _output
+    - name: Configure
+      shell: pwsh
+      env:
+        BUILD_TAG: ${{ inputs.build_tag }}
+      run: |
+        if ($env:BUILD_TAG -notmatch '^[A-Za-z0-9._-]+$') { throw 'Unexpected characters in build_tag' }
+        & "$env:RUNNER_TEMP\vc.cmd" meson setup --buildtype release --backend ninja -Denable_tracy=false -Denable_d3d11=true -Denable_dxgi=true "-Dbuild_tag=$env:BUILD_TAG" $env:BUILD_DIR
+        exit $LASTEXITCODE
 
-    - name: Upload x64 binaries
+    # The step limit leaves time to save what was compiled, so a second run continues from there.
+    - name: Shaders
+      timeout-minutes: 300
+      shell: pwsh
+      env:
+        REMIX_SHADER_CACHE_DIR: ${{ runner.temp }}\remix-shader-cache
+      run: |
+        & "$env:RUNNER_TEMP\vc.cmd" meson compile -C $env:BUILD_DIR -v -j 4 src/dxvk/rtx_shaders:custom
+        exit $LASTEXITCODE
+
+    - name: Save the shader cache
+      if: ${{ always() }}
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ runner.temp }}\remix-shader-cache
+        key: remix-shader-cache-release-${{ github.run_id }}-${{ github.run_attempt }}
+
+    # -k 0 reports the errors of every file in one run. Only the three modules, not the unit tests.
+    - name: Compile
+      shell: pwsh
+      env:
+        REMIX_SHADER_CACHE_DIR: ${{ runner.temp }}\remix-shader-cache
+      run: |
+        & "$env:RUNNER_TEMP\vc.cmd" ninja -C $env:BUILD_DIR -j 4 -k 0 src/d3d9/d3d9.dll src/d3d11/d3d11.dll src/dxgi/dxgi.dll > compile.log 2>&1
+        $code = $LASTEXITCODE
+        Select-String -Path compile.log -Pattern 'error [A-Z]+\d+|: error|FAILED|warning [A-Z]+\d+' | Select-Object -First 200 | ForEach-Object Line
+        Get-Content compile.log -Tail 40
+        exit $code
+
+    - name: Collect
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory out | Out-Null
+        Copy-Item "$env:BUILD_DIR\src\d3d9\d3d9.dll", "$env:BUILD_DIR\src\d3d11\d3d11.dll", "$env:BUILD_DIR\src\dxgi\dxgi.dll" out
+        Copy-Item LICENSE, LICENSE-MIT, CREDITS.md, ThirdPartyLicenses.txt out
+        "Modified test build of $env:GITHUB_REPOSITORY@$env:GITHUB_SHA. Not for redistribution." | Set-Content out\BUILD.txt
+        Get-ChildItem out -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $(Split-Path -Leaf $_.Path)" } | Tee-Object out\SHA256.txt
+        Get-ChildItem out | Format-Table Name, Length
+
+    - name: Upload binaries
       uses: actions/upload-artifact@v7
       with:
-        name: rtx-remix-for-x64-games-${{github.run_number}}-${{env.GITHUB_SHA_SHORT}}-${{matrix.build-flavour}}
-        path: |
-          _output\*.dll
-          _output\*.pdb
-          _output\*.txt
-          _output\usd\*
+        name: runtime-${{ github.run_number }}
+        path: out\*
+        if-no-files-found: error
+        retention-days: 1
 
-    - name: Move DXVK
-      shell: pwsh
-      run: |
-        mkdir _output\.trex
-        Move-Item -Path _output\*.dll -Destination _output\.trex\
-        Move-Item -Path _output\*.pdb -Destination _output\.trex\
-        Move-Item -Path _output\usd -Destination _output\.trex\usd
-
-    - name: Build Bridge
-      shell: pwsh
-      run: |
-        Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process
-        pushd bridge
-        . .\build_bridge_${{matrix.build-flavour}}.bat
-        popd
-
-    - name: Copy Bridge
-      shell: pwsh
-      run: |
-        Copy-Item -Recurse -Path bridge\_output\* -Destination _output\ -Force
-
-    - name: Upload x86 binaries
+    - name: Upload logs
+      if: ${{ always() }}
+      continue-on-error: true
       uses: actions/upload-artifact@v7
       with:
-        name: rtx-remix-for-x86-games-${{github.run_number}}-${{env.GITHUB_SHA_SHORT}}-${{matrix.build-flavour}}
-        include-hidden-files: true
+        name: logs-${{ github.run_number }}
         path: |
-          _output\*.dll
-          _output\*.exe
-          _output\*.pdb
-          _output\*.txt
-          _output\.trex\*.dll
-          _output\.trex\*.exe
-          _output\.trex\*.pdb
-          _output\.trex\usd\*
+          compile.log
+          _Comp64Release\meson-logs\meson-log.txt
+          update-deps.log
+        if-no-files-found: ignore
+        retention-days: 1
