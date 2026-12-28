@@ -467,7 +467,7 @@ namespace dxvk {
       const float maxNits = m_remixRendered
         ? DxvkToneMapping::tonemapPeak() * DxvkToneMapping::hdrSceneToBackBufferScale() * uiNits
         : uiNits;
-      m_blitter->setHdr10Output(hdr10, uiNits, maxNits);
+      m_blitter->setHdr10Output(hdr10, uiNits, maxNits, DxvkToneMapping::hdrShadowLiftClamped());
 
       // Draws the DXVK HUD and the Remix menu into the bound render target.
       const auto drawOverlays = [&] (VkSurfaceFormatKHR format, VkExtent2D extent) {

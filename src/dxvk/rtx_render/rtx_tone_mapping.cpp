@@ -660,6 +660,10 @@ namespace dxvk {
     return std::clamp(hdrPaperWhiteNits(), 80.0f, 1000.0f) / hdrUiNitsClamped();
   }
 
+  float DxvkToneMapping::hdrShadowLiftClamped() {
+    return std::clamp(hdrShadowLift(), 0.0f, 1.0f);
+  }
+
   float DxvkToneMapping::effectiveExposureBias() {
     float bias = exposureBias();
     std::string text;
@@ -698,6 +702,7 @@ namespace dxvk {
       RemixGui::DragFloat("Peak Brightness", &hdrPeakNitsObject(), 1.0f, 80.0f, 10000.0f, "%.0f nits", ImGuiSliderFlags_AlwaysClamp);
       RemixGui::DragFloat("Paper White", &hdrPaperWhiteNitsObject(), 1.0f, 80.0f, 1000.0f, "%.0f nits", ImGuiSliderFlags_AlwaysClamp);
       RemixGui::DragFloat("UI Brightness", &hdrUiNitsObject(), 1.0f, 80.0f, 1000.0f, "%.0f nits", ImGuiSliderFlags_AlwaysClamp);
+      RemixGui::DragFloat("Shadow Lift", &hdrShadowLiftObject(), 0.01f, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     }
     showToneCurve();
 

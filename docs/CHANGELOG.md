@@ -38,6 +38,11 @@ The D3D11 swap chain now follows `rtx.tonemap.hdrEnabled` and Windows HDR, as th
 - Log: `[HDR] D3D11 swap chain ...` names the option, the Windows state and the choice.
 - Commits: the commit that adds this entry.
 
+### HDR10 output can lift the shadows
+With HDR on, Windows shows an SDR game with the sRGB curve, which is brighter near black than the gamma 2.2 that HDR10 output uses. Dark scenes therefore lost detail when a game switched from SDR to HDR10. The new option blends between the two curves. Black stays black, and highlights do not change.
+- Options: added `rtx.tonemap.hdrShadowLift` (default 0, as before; 1 = the sRGB curve), "Shadow Lift" in the tone mapping menu. Applies to D3D9 and D3D11.
+- Commits: the commit that adds this entry.
+
 ### Frame generation with HDR10 output
 DLSS Frame Generation is told that its input is HDR. FSR Frame Generation no longer gets a HUD-less copy there: that copy is gamma encoded and the presented image is PQ, so nearly every pixel counted as HUD and repeated the real frame. The HUD is interpolated with the scene instead. Both apply to D3D9 and D3D11.
 - Options: none.

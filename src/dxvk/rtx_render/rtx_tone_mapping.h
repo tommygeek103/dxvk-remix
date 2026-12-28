@@ -78,6 +78,8 @@ namespace dxvk {
     // present blit encodes PQ with 1.0 = hdrUiNits.
     static float hdrUiNitsClamped();
     static float hdrSceneToBackBufferScale();
+    // How far the present blit decodes with the sRGB curve instead of gamma 2.2 (rtx.tonemap.hdrShadowLift).
+    static float hdrShadowLiftClamped();
     // rtx.tonemap.exposureBias plus the game's own exposure bias (__sky.exposureBias, docs/RemixSkyAPI.md) while
     // rtx.weather.gameSky is on: what the tonemappers and pre-exposure apply.
     static float effectiveExposureBias();
@@ -146,6 +148,11 @@ namespace dxvk {
                     "HDR output: the brightness of the game's UI and HUD (and the Remix menu), in nits, as the nits of UI "
                     "white. Independent of rtx.tonemap.hdrPaperWhiteNits, so the UI can be dimmer than the scene. Range 80 "
                     "to 1000.",
+                    args.flags = RtxOptionFlags::UserSetting);
+    RTX_OPTION_ARGS("rtx.tonemap", float, hdrShadowLift, 0.0f,
+                    "HDR output: lifts the shadows, from 0 to 1. 0 shows them as an SDR display with gamma 2.2 does. 1 shows "
+                    "them as Windows shows an SDR game while HDR is on (the sRGB curve), which keeps more detail near black. "
+                    "Black stays black, and mid-tones and highlights hardly change. Screenshots are not lifted.",
                     args.flags = RtxOptionFlags::UserSetting);
 
     // Dithering settings.

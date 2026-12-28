@@ -14,13 +14,22 @@ uniform present_info_t {
   uint  hdr10;             // 1 = encode the back buffer to HDR10 (BT.2020, PQ)
   float white_nits;        // PQ scaling: back buffer 1.0 (UI white) = this many nits
   float max_nits;          // The most nits per color channel; brighter values are cut off
+  float shadow_lift;       // 0 = decode as gamma 2.2, 1 = with the sRGB curve, which is brighter near black
 };
 
-// HDR10 encode of a back buffer that is gamma 2.2 encoded with 1.0 at UI white (the scene was
+// Windows shows an SDR picture on an HDR display with the sRGB curve, a gamma 2.2 display shows darker
+// shadows. The curves meet at 0 and at 1; highlights above 1 always use gamma 2.2.
+vec3 decodeBackBuffer(vec3 color) {
+  vec3 gamma22 = pow(color, vec3(2.2f));
+  vec3 srgb = mix(pow((color + 0.055f) / 1.055f, vec3(2.4f)), color / 12.92f, lessThanEqual(color, vec3(0.04045f)));
+  return mix(gamma22, srgb, shadow_lift * vec3(lessThan(color, vec3(1.0f))));
+}
+
+// HDR10 encode of a back buffer that is gamma encoded with 1.0 at UI white (the scene was
 // scaled to stay at paper white; values above 1 are highlights): decode, BT.709 -> BT.2020, PQ
 // (ST.2084) with 1.0 at white_nits, then a light dither at the swap chain's 10-bit precision.
 vec3 encodeHdr10(vec3 color) {
-  vec3 linear709 = min(pow(max(color, vec3(0.0f)), vec3(2.2f)), vec3(max_nits / white_nits));
+  vec3 linear709 = min(decodeBackBuffer(max(color, vec3(0.0f))), vec3(max_nits / white_nits));
   vec3 linear2020 = max(vec3(
     dot(vec3(0.6274038960f, 0.3292830384f, 0.0433130657f), linear709),
     dot(vec3(0.0690972894f, 0.9195403951f, 0.0113623156f), linear709),

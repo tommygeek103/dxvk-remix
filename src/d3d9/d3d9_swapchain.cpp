@@ -1366,7 +1366,8 @@ namespace dxvk {
       if (m_presentsScene) {
         DxvkToneMapping::setHdrOutputActive(hdr10);
       }
-      m_blitter->setHdr10Output(hdr10, DxvkToneMapping::hdrUiNitsClamped());
+      m_blitter->setHdr10Output(hdr10, DxvkToneMapping::hdrUiNitsClamped(), std::numeric_limits<float>::max(),
+                                DxvkToneMapping::hdrShadowLiftClamped());
 
       auto& gui = m_device->getCommon()->getImgui();
 
