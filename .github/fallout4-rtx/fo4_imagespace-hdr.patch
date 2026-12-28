@@ -1,5 +1,5 @@
 diff --git a/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang b/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang
-index 6e02025..5c9133b 100644
+index 6e02025..40a9fdc 100644
 --- a/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang
 +++ b/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang
 @@ -147,6 +147,32 @@ float3 upsampleTent(Texture2D<float4> source, float2 uv, float2 texel) {
@@ -69,13 +69,14 @@ index 6e02025..5c9133b 100644
    color *= cinematic.y;
    color = pow(max(color, 0.0f), 1.0f / 2.2f);
  
-@@ -435,5 +472,9 @@ void main(uint2 pixel : SV_DispatchThreadID) {
+@@ -435,5 +472,10 @@ void main(uint2 pixel : SV_DispatchThreadID) {
      color = applyTables(color, slots, tableStrength);
    }
  
 +  // The highlights follow what the steps above did to the pixel, channel by channel: a tint or a table colours them, a
-+  // fade to black takes them away, and a fade to a colour covers them.
-+  color += highlights * clamp(color / max(lit, 1e-4f), 0.0f, max(cinematic.y, 1.0f)) * (1.0f - saturate(fade.a));
++  // fade to black takes them away, and a fade to a colour covers them. The tables brighten light tones by up to about
++  // half; the limit is just above that, so a channel close to 0 cannot blow up.
++  color += highlights * clamp(color / max(lit, 1e-4f), 0.0f, 1.6f * max(cinematic.y, 1.0f)) * (1.0f - saturate(fade.a));
 +
    OutputColor[pixel] = float4(lerp(source.rgb, color, strength), source.a);
  }
