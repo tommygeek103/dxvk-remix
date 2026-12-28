@@ -1,14 +1,34 @@
 diff --git a/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang b/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang
-index 6e02025..13c7787 100644
+index 6e02025..d9d42e5 100644
 --- a/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang
 +++ b/rtx-remix/remix-shaders/fo4_imagespace.remixfx.slang
-@@ -164,7 +164,8 @@ void prefilterMain(uint2 pixel : SV_DispatchThreadID) {
+@@ -147,6 +147,20 @@ float3 upsampleTent(Texture2D<float4> source, float2 uv, float2 texel) {
+   return r * (1.0f / 16.0f);
+ }
+ 
++// The value that the tone curve gives on an SDR display, from the one it gave on an HDR display. The threshold and the
++// strength of the glow are made for SDR values, and the HDR curve is brighter from its anchor up (0.25, rtx-remix/
++// colorgrade/FO4.conf), not only above white. The runtime sends the display's peak in the last push constant
++// (displayPeak): 1 in SDR, 0 from runtimes without it. The value then stays as it is, up to white.
++float3 sdrValue(float3 c) {
++  const float peak = asfloat(cb.padding);
++  if (peak > 1.0f) {
++    const float anchor = 0.25f;
++    const float3 above = max(c - anchor, 0.0f);
++    c = min(c, anchor) + above / (1.0f + above * (1.0f / (1.0f - anchor) - 1.0f / (peak - anchor)));
++  }
++  return min(c, 1.0f);
++}
++
+ // Bright pass on display values with a soft knee, at half size.
+ [shader("compute")]
+ [numthreads(8, 8, 1)]
+@@ -164,7 +178,7 @@ void prefilterMain(uint2 pixel : SV_DispatchThreadID) {
    float3 sum = 0.0f;
    for (int y = 0; y < 2; ++y) {
      for (int x = 0; x < 2; ++x) {
 -      const float3 tap = max(InputColor.SampleLevel(uv + (float2(float(x), float(y)) - 0.5f) * cb.invImageSize, 0.0f).rgb, 0.0f);
-+      // An HDR display's image goes above white. The glow is made for display values, so it sees white there.
-+      const float3 tap = min(max(InputColor.SampleLevel(uv + (float2(float(x), float(y)) - 0.5f) * cb.invImageSize, 0.0f).rgb, 0.0f), 1.0f);
++      const float3 tap = sdrValue(max(InputColor.SampleLevel(uv + (float2(float(x), float(y)) - 0.5f) * cb.invImageSize, 0.0f).rgb, 0.0f));
        const float lum = dot(tap, float3(0.2126f, 0.7152f, 0.0722f));
        float c = clamp(lum - threshold + knee, 0.0f, 2.0f * knee);
        c = max(c * c / (4.0f * knee), lum - threshold) / max(lum, 1e-4f);
