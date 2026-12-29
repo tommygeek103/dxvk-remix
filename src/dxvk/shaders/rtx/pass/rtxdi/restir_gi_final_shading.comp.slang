@@ -229,7 +229,11 @@ void main(uint2 threadIndex : SV_DispatchThreadID, uint2 LocalIndex : SV_GroupTh
       if (validateSamples && !visibility.hasPOMHit)
       {
         const float3 cameraPosition = cameraGetWorldPosition(camera);
-        float sampleDistance = length(samplePosition - minimalSurfaceInteraction.position);
+        // The hit distance starts at the offset origin.
+        const vec3 rayOrigin = cb.aimFromOffsetOrigin
+          ? rayOffsetSurfaceOriginHelper(minimalSurfaceInteraction, false)
+          : minimalSurfaceInteraction.position;
+        float sampleDistance = length(samplePosition - rayOrigin);
         if (!visibility.hasOpaqueHit)
         {
           // Hit point is beyond search range, visibility has changed.

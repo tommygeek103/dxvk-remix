@@ -401,8 +401,9 @@ float geometryResolverStoredPositionError(Ray ray, float visibleDistance, Surfac
 
   // The length of calculateRayOffset per unit of position error.
   const float offsetPerError = calculateRayOffset(1.0f, vec3(1.0f, 0.0f, 0.0f)).x;
-  // Sheets that the unraised offset clears are left out, and with them the surface itself.
-  const float searchEnd = searchDistance - positionError * offsetPerError / max(normalDotView, kMinNormalDotView);
+  // Sheets closer than half of the unraised offset are left out, and with them the surface itself.
+  // That offset clears them, by the same bound as for kGapScale.
+  const float searchEnd = searchDistance - 0.5f * positionError * offsetPerError / max(normalDotView, kMinNormalDotView);
 
   float searchStart = 0.0f;
   for (uint i = 0; i < kMaxSearchSteps && searchStart < searchEnd; i++)

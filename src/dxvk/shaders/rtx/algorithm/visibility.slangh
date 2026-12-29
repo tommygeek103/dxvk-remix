@@ -571,7 +571,8 @@ VisibilityResult traceVisibilityRay<let VisibilityMode : uint>(
   }
 
   // The ray above has the direction and length from the surface point. With a large offset it would end behind the light
-  // and hit the emissive triangle that it samples.
+  // and hit the emissive triangle that it samples. The caller still shades with the direction from the surface point.
+  const vec3 surfaceDirection = vec3(visibilityRay.direction);
   if (cb.aimFromOffsetOrigin)
   {
     const vec3 offsetRayVector = targetPosition - visibilityRay.origin;
@@ -683,6 +684,7 @@ VisibilityResult traceVisibilityRay<let VisibilityMode : uint>(
 #endif
 
   VisibilityResult result = traceVisibilityRay<VisibilityMode>(visibilityRay, rayMask, expectedRayPortalIndex, rayOriginPortalSpace, hasRayOriginatedFromViewModel, usePreviousTLAS, clearOpaqueHitAttenuation);
+  result.rayDirection = surfaceDirection;
 
   // We want to calculate the attenuation from the light to the surface - which is why we use targetPosition (light) and neg-direction (light to surface)
   result.attenuation *= calcVolumetricAttenuation(cb.volumeArgs, none, false, result.hitDistance, targetPosition, -visibilityRay.direction);
