@@ -31,7 +31,7 @@ Entry format:
 ## 2026-12-29
 
 ### Light on thin objects whose back lies in front
-Signs, posters and metal sheets are often two single-sided sheets back to back. Where the back lies slightly in front, the camera culls it, but every light ray from the visible side hit it, so the patch was black. A short ray per pixel now finds such a back along the camera ray, and the light rays start in front of it. A fixed larger ray offset would have cost all contact shadows of that size.
+Signs, posters and metal sheets are often two single-sided sheets back to back. Where the back lies slightly in front, the camera culls it, but every light ray from the visible side hit it, so the patch was black. A short ray per pixel now finds such a back along the camera ray, and the light rays start in front of it and still end at the light. A fixed larger ray offset would have cost all contact shadows of that size.
 - Options: added `rtx.gbuffer.culledSheetMaxGapMeters` (default 0 = off), "Light Past Culled Back Sheets" in the geometry menu.
 - Not covered: view models, the third-person player model, light that bounces off such a patch, and the strip next to the open edge of a back that stands off the surface. RTXDI gradients take slowly moving objects with such a back for static ones.
 - Commits: the commit that adds this entry.

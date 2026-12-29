@@ -2174,6 +2174,7 @@ namespace dxvk {
     constants.emissiveBlendAddedOver = HostCalibration::addedOver();
     constants.glowingSurfaceMost = HostCalibration::glowingSurfaceMost(PreExposure::trackedExposure());
     constants.viewerLight = HostCalibration::viewerLightRadiance(PreExposure::averageLight());
+    constants.aimFromOffsetOrigin = DxvkPathtracerGbuffer::culledSheetMaxGapMeters() > 0.0f;
     constants.emissiveBlendOne = HostCalibration::emissiveBlendOne(RtxOptions::emissiveIntensity(), PreExposure::trackedExposure());
     constants.emissiveBlendExposureScale = 0.0f;
     if (HostCalibration::exposureRelativeEmissiveBlends()) {

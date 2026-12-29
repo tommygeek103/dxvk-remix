@@ -570,6 +570,15 @@ VisibilityResult traceVisibilityRay<let VisibilityMode : uint>(
       minimalRayInteraction, minimalSurfaceInteraction, viewRay, targetPosition, shadingNormal);
   }
 
+  // The ray above has the direction and length from the surface point. With a large offset it would end behind the light
+  // and hit the emissive triangle that it samples.
+  if (cb.aimFromOffsetOrigin)
+  {
+    const vec3 offsetRayVector = targetPosition - visibilityRay.origin;
+    visibilityRay.direction = safeNormalize(offsetRayVector, vec3(0.0f, 0.0f, 1.0f));
+    visibilityRay.tMax = length(offsetRayVector);
+  }
+
   visibilityRay.tMax *= tMaxFactor;
 
   // A flat card that is lit from both sides alike (upright normals, see surfaceInteractionCreate) must not shade itself:

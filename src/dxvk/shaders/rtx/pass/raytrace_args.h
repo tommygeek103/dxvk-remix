@@ -727,6 +727,10 @@ struct RaytraceArgs {
   // (opaqueSurfaceMaterialInteractionCreate). 0 = off.
   float viewerLight;
 
+  // 1 while rtx.gbuffer.culledSheetMaxGapMeters is on: visibility rays are aimed from their offset start, so they end at
+  // the light also where the offset is large (traceVisibilityRay).
+  uint aimFromOffsetOrigin;
+
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
 };
