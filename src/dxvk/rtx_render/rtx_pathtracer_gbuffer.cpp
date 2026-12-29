@@ -1251,6 +1251,7 @@ namespace dxvk {
     pushArgs.isTransmissionPSR = 0;
     pushArgs.usePSRPrepare = usePSRPrepare;
     pushArgs.deferUnorderedParticles = deferParticles ? 1u : 0u;
+    pushArgs.culledSheetMaxGap = culledSheetMaxGapMeters() * RtxOptions::getMeterToWorldUnitScale();
     if (compactPsrActive) {
       pushArgs.compactPsrFlags = GBUFFER_COMPACT_PSR_FLAG_APPEND;
       pushArgs.compactPsrCapacity = m_compactPsrCapacity;

@@ -5270,6 +5270,7 @@ namespace dxvk {
 
       RemixGui::Checkbox("Enable Triangle Culling (Globally)", &RtxOptions::enableCullingObject());
       RemixGui::Checkbox("Enable Triangle Culling (Override Secondary Rays)", &RtxOptions::enableCullingInSecondaryRaysObject());
+      RemixGui::DragFloat("Light Past Culled Back Sheets (in meters, 0 = off)", &DxvkPathtracerGbuffer::culledSheetMaxGapMetersObject(), 0.001f, 0.f, 0.1f, "%.3f");
       RemixGui::Separator();
       RemixGui::DragInt("Min Prims in Dynamic BLAS", &RtxOptions::minPrimsInDynamicBLASObject(), 1.f, 100, 0);
       RemixGui::DragInt("Max Prims in Merged BLAS", &RtxOptions::maxPrimsInMergedBLASObject(), 1.f, 100, 0);

@@ -335,6 +335,102 @@ float geometryResolverClearTerminatorOffset(SurfaceInteraction surfaceInteractio
   return rayQuery.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.5f * rayQuery.CommittedRayT() : terminatorOffset;
 }
 
+// Traces a ray of geometryResolverStoredPositionError with the given triangle culling. Cutouts count as solid.
+// Returns the distance of the closest hit.
+// Returns -1 without a hit.
+float geometryResolverTraceCulledSheetSearch(vec3 origin, vec3 direction, float tMin, float tMax, uint cullingFlag)
+{
+  RayDesc rayDesc;
+  rayDesc.Origin = origin;
+  rayDesc.Direction = direction;
+  rayDesc.TMin = tMin;
+  rayDesc.TMax = tMax;
+
+  RayQuery<RAY_FLAG_FORCE_OPAQUE> rayQuery = RayQuery<RAY_FLAG_FORCE_OPAQUE>();
+  rayQuery.TraceRayInline(topLevelAS, RAY_FLAG_FORCE_OPAQUE | cullingFlag, OBJECT_MASK_OPAQUE, rayDesc);
+  while (rayQuery.Proceed())
+  {
+  }
+  return rayQuery.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? rayQuery.CommittedRayT() : -1.0f;
+}
+
+// Returns the position error to store for a hit. It is raised where the ray passed through a back face less than
+// push.culledSheetMaxGap in front of the surface.
+// Thin objects are often two single-sided sheets back to back, and where they cross, the sheet that faces away lies in
+// front. The ray culls it, but it stops every ray that leaves the surface behind it. The larger error starts those rays
+// in front of that sheet.
+// The search repeats the end of the ray with the opposite culling, so no surface that the ray can hit is skipped.
+// visibleDistance is the distance before the surface over which the ray is a straight line.
+float geometryResolverStoredPositionError(Ray ray, float visibleDistance, SurfaceInteraction surfaceInteraction,
+                                          PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction, bool isViewModel)
+{
+  const float positionError = surfaceInteraction.positionError;
+
+  // The parts of a view model lie closer together than the gap.
+  if (!(push.culledSheetMaxGap > 0.0f) || isViewModel ||
+      polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction) != surfaceMaterialTypeOpaque)
+  {
+    return positionError;
+  }
+
+  // The error also moves the start of rays that go through the surface, which see-through surfaces have.
+  if (opaqueSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction).opacity < cb.resolveOpaquenessThreshold)
+  {
+    return positionError;
+  }
+
+  // Grazing rays search a shorter gap, which bounds their length.
+  const float kMinNormalDotView = 0.1f;
+  // The geometry normal is bent towards the interpolated one. It keeps at least half of the sheet's distance
+  // (getBentNormal), so twice the gap along it always clears a parallel sheet.
+  const float kGapScale = 2.0f;
+  const float kSameHitTolerance = 1.0e-4f;
+  // Cutouts in front of the sheet that the search steps over.
+  const uint kMaxSearchSteps = 3;
+
+  const vec3 rayDirection = vec3(ray.direction);
+  const float normalDotView = -dot(rayDirection, surfaceInteraction.geometryNormal);
+  if (!(normalDotView > 0.0f))
+  {
+    return positionError;
+  }
+
+  const float searchDistance = min(push.culledSheetMaxGap / max(normalDotView, kMinNormalDotView), visibleDistance);
+  const vec3 searchOrigin = surfaceInteraction.position - rayDirection * searchDistance;
+  const float tolerance = kSameHitTolerance * searchDistance;
+
+  // The length of calculateRayOffset per unit of position error.
+  const float offsetPerError = calculateRayOffset(1.0f, vec3(1.0f, 0.0f, 0.0f)).x;
+  // Sheets that the unraised offset clears are left out, and with them the surface itself.
+  const float searchEnd = searchDistance - positionError * offsetPerError / max(normalDotView, kMinNormalDotView);
+
+  float searchStart = 0.0f;
+  for (uint i = 0; i < kMaxSearchSteps && searchStart < searchEnd; i++)
+  {
+    // The closest hit is the sheet farthest from the surface.
+    const float sheetDistance = geometryResolverTraceCulledSheetSearch(
+      searchOrigin, rayDirection, searchStart, searchEnd, RAY_FLAG_CULL_FRONT_FACING_TRIANGLES);
+    if (sheetDistance < 0.0f)
+    {
+      return positionError;
+    }
+
+    // Two-sided triangles are never culled. One in front of the surface is a cutout that the ray passed through a hole of,
+    // such as hair or leaves, and its shadow has to stay.
+    const bool isTwoSided = geometryResolverTraceCulledSheetSearch(
+      searchOrigin, rayDirection, max(sheetDistance - tolerance, 0.0f), sheetDistance + tolerance,
+      RAY_FLAG_CULL_BACK_FACING_TRIANGLES) >= 0.0f;
+    if (!isTwoSided)
+    {
+      return positionError + kGapScale * (searchDistance - sheetDistance) * normalDotView / offsetPerError;
+    }
+
+    searchStart = sheetDistance + tolerance;
+  }
+
+  return positionError;
+}
+
 void geometryResolverOutputSurface<
   let PRIMARY_SURFACE : bool,
   let SELECTED_INTEGRATION_SURFACE : bool>(
@@ -2577,6 +2673,12 @@ void geometryResolverVertex(
     geometryResolverState.isViewModelSurface = true;
   }
 
+  // Only the outputs below take the raised position error. The PSR rays that this function samples keep the original one.
+  SurfaceInteraction storedSurfaceInteraction = surfaceInteraction;
+  storedSurfaceInteraction.positionError = geometryResolverStoredPositionError(
+    ray, geometryResolverState.directionAltered ? rayInteraction.hitDistance : geometryResolverState.accumulatedHitDistance,
+    surfaceInteraction, polymorphicSurfaceMaterialInteraction, geometryResolverState.isViewModelSurface);
+
   const bool writeFirstHitForPSRPrepare =
 #if GBUFFER_FEATURE_INLINE_PSR_SAMPLING
     push.usePSRPrepare &&
@@ -2592,7 +2694,7 @@ void geometryResolverVertex(
     geometryResolverOutputSurface<true, true>(
       geometryResolverState.pixelCoordinate,
       ray, rayInteraction,
-      surface, surfaceInteraction,
+      surface, storedSurfaceInteraction,
       polymorphicSurfaceMaterialInteraction,
       geometryResolverState.radiance, geometryResolverState.attenuation,
       geometryResolverState.accumulatedRotation, cb.startInMediumMaterialIndex,
@@ -2742,7 +2844,7 @@ void geometryResolverVertex(
     geometryResolverOutputSurface<true, true>(
       geometryResolverState.pixelCoordinate,
       ray, rayInteraction,
-      surface, surfaceInteraction,
+      surface, storedSurfaceInteraction,
       polymorphicSurfaceMaterialInteraction,
       geometryResolverState.radiance, geometryResolverState.attenuation,
       geometryResolverState.accumulatedRotation, cb.startInMediumMaterialIndex,
@@ -3252,18 +3354,23 @@ void geometryPSRResolverVertex(
   {
     // Output the resolved Surface
 
+    const bool isViewModel = geometryPSRResolverState.isViewModelSurface || geometryPSRResolverState.firstHitViewModel;
+    SurfaceInteraction storedSurfaceInteraction = surfaceInteraction;
+    storedSurfaceInteraction.positionError = geometryResolverStoredPositionError(
+      ray, rayInteraction.hitDistance, surfaceInteraction, polymorphicSurfaceMaterialInteraction, isViewModel);
+
     // Note: directionAltered set to true as PSR will almost always alter the ray direction.
     geometryResolverOutputSurfaceDynamic(
       geometryPSRResolverState.primarySurface, geometryPSRResolverState.selectedIntegrationSurface,
       geometryPSRResolverState.pixelCoordinate,
       ray, rayInteraction,
-      surface, surfaceInteraction,
+      surface, storedSurfaceInteraction,
       polymorphicSurfaceMaterialInteraction,
       geometryPSRResolverState.radiance, geometryPSRResolverState.attenuation,
       geometryPSRResolverState.accumulatedRotation, geometryPSRResolverState.mediumMaterialIndex,
       geometryPSRResolverState.accumulatedHitDistance, true,
       geometryPSRResolverState.useAlternateDisocclusionThreshold,
-      geometryPSRResolverState.isViewModelSurface || geometryPSRResolverState.firstHitViewModel);
+      isViewModel);
 
     // Output Emissive Radiance
 

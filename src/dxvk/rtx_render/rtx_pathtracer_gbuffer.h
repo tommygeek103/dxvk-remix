@@ -86,6 +86,14 @@ namespace dxvk {
     // Exhaustive check of the variant table against selectSlimLevel (rtx_fork_variant_tables.h).
     static void runVariantTableSelfCheck(VariantTableSelfCheckResult& result);
 
+    RTX_OPTION_ARGS("rtx.gbuffer", float, culledSheetMaxGapMeters, 0.0f,
+                    "Removes black patches on thin objects such as signs, posters and metal sheets, whose back lies slightly in front of their visible side. "
+                    "The camera does not see such a back, but it blocks all light. "
+                    "Light rays from the visible surface then start in front of the back, if it is at most this far away, in metres (see rtx.sceneScale). "
+                    "Surfaces that the camera sees keep their contact shadows. View models are left alone, and patches in rough reflections stay. "
+                    "Costs one very short ray per pixel, and a few more behind leaves or hair. 0 turns it off, 0.01 to 0.02 suits thin sheets.",
+                    args.minValue = 0.0f, args.maxValue = 0.1f);
+
     // The G-buffer part of the [Perf] summary: each bound slim level's share of the frames since the last call, and the
     // reason of the last Full frame.
     // Returns an empty string when no G-buffer pass ran since then.
