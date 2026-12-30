@@ -54,6 +54,10 @@ void main(uint2 threadId : SV_DispatchThreadID) {
     ? overlay.rgb * cb.opacity
     : overlay.rgb * alpha;
   float3 blended = source + target.rgb * (1.0f - alpha);
+  // Soft edges of a host's UI target can hold more colour than alpha. An 8-bit output clips the sum at white.
+  // A float output (HDR) keeps it, and the edges come out several times brighter than the UI itself.
+  // Scene highlights above UI white stay as they are.
+  blended = min(blended, max(target.rgb, float3(1.0f)));
 
   InOutImage[threadId] = float4(blended, 1.0f);
 }
