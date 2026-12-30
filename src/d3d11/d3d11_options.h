@@ -85,6 +85,11 @@ namespace dxvk {
     /// Tearing mode if vsync is enabled
     Tristate tearFree;
 
+    /// Presents with FIFO while frame generation runs, instead
+    /// of IMMEDIATE or MAILBOX. Keep the displayed frame rate
+    /// below the refresh rate, or the queue adds latency.
+    bool frameGenFifo;
+
     /// Override maximum frame latency if the app specifies
     /// a higher value. May help with frame timing issues.
     int32_t maxFrameLatency;

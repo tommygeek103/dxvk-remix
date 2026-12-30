@@ -1187,6 +1187,9 @@ namespace dxvk {
         pDstModes[n++] = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
       pDstModes[n++] = VK_PRESENT_MODE_FIFO_KHR;
     } else {
+      // Generated frames that come close together tear with IMMEDIATE and are dropped with MAILBOX.
+      if (m_parent->GetOptions()->frameGenFifo && PickPresenterType() != PresenterType::Normal)
+        pDstModes[n++] = VK_PRESENT_MODE_FIFO_KHR;
       if (m_parent->GetOptions()->tearFree != Tristate::True)
         pDstModes[n++] = VK_PRESENT_MODE_IMMEDIATE_KHR;
       pDstModes[n++] = VK_PRESENT_MODE_MAILBOX_KHR;
